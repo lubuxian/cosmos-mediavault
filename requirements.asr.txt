@@ -1,0 +1,4 @@
+# 可选本地语音转写依赖（仅 Mac / Windows 客户端算力端安装；群晖轻量展示容器无需安装）
+faster-whisper>=1.1.0
+# Apple Silicon Mac（M1/M2/M3/M4）建议额外安装以获得更快本地推理速度：
+# mlx-whisper>=0.4.0

@@ -1,0 +1,16 @@
+{
+  "name": "虚空光影智能素材检索工具 · MediaVault",
+  "short_name": "虚空光影素材库",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6fa",
+  "theme_color": "#f4f6fa",
+  "icons": [
+    {
+      "src": "/static/assets/icon-512.png?v=1",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

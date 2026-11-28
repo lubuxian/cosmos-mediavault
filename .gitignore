@@ -1,0 +1,37 @@
+# Secrets & local user runtime config
+config.json
+*.env
+.env*
+
+# User database, uploads, branding overrides & generated caches
+data/
+logs/
+*.db
+*.db-wal
+*.db-shm
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build & packaging outputs
+build/
+dist/
+*.dmg
+*.app/
+*.icns
+*.iconset/
+
+# macOS / editor clutter
+.DS_Store
+._*
+.Spotlight-V100
+.Trashes
+.vscode/
+.idea/
+
+# Local maintainer sync script (not for public distribution)
+scripts/sync_from_*.sh
