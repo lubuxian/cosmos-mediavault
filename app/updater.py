@@ -85,7 +85,7 @@ def check_for_updates(timeout: float = 4.5) -> dict[str, Any]:
     """
     current_version = get_current_version()
     repo = GITHUB_REPO
-    dmg_filename = "虚空光影智能素材检索工具.dmg"
+    dmg_filename = "koshow-macOS.dmg"
     dmg_direct = f"https://github.com/{repo}/releases/latest/download/{dmg_filename}"
     dmg_mirror = f"https://ghfast.top/{dmg_direct}"
     release_page = f"https://github.com/{repo}/releases/latest"

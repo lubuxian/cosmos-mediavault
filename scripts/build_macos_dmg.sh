@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 OUT_DIR="${OUT_DIR:-$(cd "$REPO_ROOT/.." && pwd)}"
 
-APP_DISPLAY_NAME="虚空光影智能素材检索工具"
+APP_DISPLAY_NAME="空影"
 APP_BUNDLE_NAME="${APP_DISPLAY_NAME}.app"
 DMG_NAME="${APP_DISPLAY_NAME}.dmg"
 DMG_OUT="$OUT_DIR/$DMG_NAME"
@@ -58,13 +58,18 @@ fi
 echo "==> [1/5] 生成 AppIcon.icns、DMG 视觉背景与中文安装教程..."
 PREVIEW_DIR="/tmp/cosmos_dmg_preview"
 mkdir -p "$PREVIEW_DIR"
+WM_ARGS=()
+if [ -f "$REPO_ROOT/app/static/assets/kongying-watermark.png" ]; then
+  WM_ARGS=(--watermark "$REPO_ROOT/app/static/assets/kongying-watermark.png")
+fi
 "$ASSETS_PY" "$SCRIPT_DIR/build_dmg_assets.py" \
   --logo "$LOGO_SRC" \
   --version "$VERSION" \
   --icns-out "$APP_DIR/Contents/Resources/AppIcon.icns" \
   --icon-preview-out "$PREVIEW_DIR/icon_preview.png" \
   --bg-out "$STAGE_DIR/.background/dmg-bg.png" \
-  --html-out "$STAGE_DIR/安装与使用教程.html"
+  --html-out "$STAGE_DIR/安装与使用教程.html" \
+  "${WM_ARGS[@]}"
 
 cp -f "$STAGE_DIR/.background/dmg-bg.png" "$PREVIEW_DIR/dmg-bg.png"
 
@@ -218,7 +223,7 @@ deps_ready() {
 }
 
 if ! deps_ready "$VENV_DIR/bin/python"; then
-  CHOICE="$(osascript -e 'button returned of (display dialog "欢迎使用「虚空光影智能素材检索工具」！\n\n检测到本机尚未初始化独立 Python 运行环境或核心音视频组件。点击「一键安装并启动」将在个人目录 (~/.cosmos-mediavault) 自动配置所有依赖并启动工作台。\n\n• 海外网络优先使用官方源；国内网络超时自动切换国内加速镜像。\n• 不会影响系统其他软件，约需 1～3 分钟。" with title "虚空光影智能素材检索工具 · 首次初始化" buttons {"取消", "一键安装并启动"} default button "一键安装并启动" with icon note)' 2>/dev/null || true)"
+  CHOICE="$(osascript -e 'button returned of (display dialog "欢迎使用「空影 · 个人IP历史素材管理平台」！\n\n检测到本机尚未初始化独立 Python 运行环境或核心音视频组件。点击「一键安装并启动」将在个人目录 (~/.cosmos-mediavault) 自动配置所有依赖并启动工作台。\n\n• 海外网络优先使用官方源；国内网络超时自动切换国内加速镜像。\n• 不会影响系统其他软件，约需 1～3 分钟。" with title "空影 (koshow) · 首次初始化" buttons {"取消", "一键安装并启动"} default button "一键安装并启动" with icon note)' 2>/dev/null || true)"
   if [ "$CHOICE" != "一键安装并启动" ]; then
     exit 0
   fi
@@ -243,7 +248,7 @@ PAYLOAD_DIR="$PAYLOAD_DIR"
 LAST_PORT_FILE="$LAST_PORT_FILE"
 
 echo "============================================================"
-echo "  虚空光影智能素材检索工具 · 一键环境初始化"
+echo "  空影 (koshow) · 个人IP历史素材管理平台 · 一键环境初始化"
 echo "  安装位置: \$USER_HOME"
 echo "============================================================"
 
@@ -339,7 +344,7 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "==> 依赖配置完成！正在启动虚空光影智能素材检索工具..."
+echo "==> 依赖配置完成！正在启动空影 (koshow) 工作台..."
 if ! curl -fsS http://127.0.0.1:18923/health >/dev/null 2>&1; then
   nohup "\$PY_BIN" "\$ACTIVE_APP_DIR/mac_helper.py" >"\$LOG_DIR/helper.out.log" 2>"\$LOG_DIR/helper.err.log" </dev/null &
   sleep 0.6
@@ -400,7 +405,7 @@ if [ "$STARTED" -eq 1 ]; then
   exit 0
 else
   ERR_TAIL="$(tail -n 12 "$LOG_DIR/web.err.log" 2>/dev/null | tr '\n' ' ' | sed 's/"/'\''/g' || true)"
-  osascript -e "display alert \"虚空光影智能素材检索工具启动失败\" message \"请检查日志 ~/.cosmos-mediavault/logs/web.err.log\n\n${ERR_TAIL}\" as critical" >/dev/null 2>&1 || true
+  osascript -e "display alert \"空影 (koshow) 启动失败\" message \"请检查日志 ~/.cosmos-mediavault/logs/web.err.log\n\n${ERR_TAIL}\" as critical" >/dev/null 2>&1 || true
   exit 1
 fi
 LAUNCHER_EOF

@@ -7,10 +7,10 @@
   <meta name="theme-color" content="#f4f6fa" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="虚空光影素材库" />
-  <title>虚空光影智能素材检索工具 · MediaVault</title>
-  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=1" />
-  <link rel="apple-touch-icon" sizes="180x180" href="/static/assets/apple-touch-icon.png?v=1" />
+  <meta name="apple-mobile-web-app-title" content="空影" />
+  <title>空影 · 个人IP历史素材管理平台 · koshow</title>
+  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=2" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/assets/apple-touch-icon.png?v=2" />
   <link rel="manifest" href="/static/manifest.json" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
@@ -34,6 +34,13 @@
         class="absolute inset-0"
         style="background: linear-gradient(180deg, rgba(6,10,26,0.35) 0%, rgba(6,10,26,0.12) 48%, rgba(6,10,26,0.72) 84%, rgba(6,10,26,0.95) 100%);"
       ></div>
+      <div
+        x-show="site.show_brand_watermark !== false"
+        class="mobile-calligraphy-watermark"
+        aria-hidden="true"
+      >
+        <img src="/static/assets/kongying-watermark.png?v=1" alt="" class="w-full h-auto object-contain" />
+      </div>
     </div>
 
     <!-- Top Header -->
@@ -44,11 +51,23 @@
       <div class="max-w-[1600px] mx-auto px-3 sm:px-6 py-2.5 lg:py-0 lg:h-16 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 sm:gap-3">
         <!-- Brand Logo & Title -->
         <div class="flex items-center gap-2.5 shrink-0 cursor-pointer" @click="resetFilters()">
-          <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900 border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center shadow-sm">
-            <img :src="brandingUrl('logo')" alt="品牌 Logo" class="w-full h-full object-cover" />
+          <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-900 border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center shadow-sm shrink-0">
+            <img :src="brandingUrl('logo')" alt="空影 Logo" class="w-full h-full object-cover" />
           </div>
-          <div class="leading-tight">
-            <h1 class="font-serif-cn text-base sm:text-lg font-bold tracking-wide" x-text="site.name || '虚空光影素材库'">虚空光影素材库</h1>
+          <div class="flex items-center gap-2 leading-tight min-w-0">
+            <h1 class="font-serif-cn text-base sm:text-lg font-bold tracking-wider truncate" x-text="site.name || '空影'">空影</h1>
+            <template x-if="!site.name || site.name === '空影'">
+              <div class="hidden sm:inline-flex items-center gap-1.5 pl-2 border-l border-[var(--border-strong)]/60 shrink-0">
+                <span class="font-mono-tech text-[10px] font-semibold tracking-[0.16em] uppercase px-1.5 py-0.5 rounded-md bg-[var(--accent-seal)]/10 text-[var(--accent-seal)] border border-[var(--accent-seal)]/25">KOSHOW</span>
+                <span class="hidden xl:inline text-[11px] text-[var(--text-secondary)] tracking-wide">个人IP历史素材管理平台</span>
+              </div>
+            </template>
+            <template x-if="site.name && site.name !== '空影'">
+              <span
+                class="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-[var(--bg-muted)] text-[var(--text-secondary)] border border-[var(--border-subtle)] shrink-0"
+                title="空影 (koshow) · 个人IP历史素材管理平台"
+              >空影 · koshow</span>
+            </template>
           </div>
         </div>
 
@@ -185,6 +204,15 @@
             class="absolute inset-0 w-full h-full object-cover opacity-90"
           />
           <div class="absolute inset-0 hero-banner-scrim"></div>
+          <div
+            x-show="site.show_brand_watermark !== false"
+            class="hero-calligraphy-watermark"
+            :class="site.branding_versions && site.branding_versions.banner ? 'is-custom-banner' : ''"
+            aria-hidden="true"
+          >
+            <img src="/static/assets/kongying-watermark.png?v=1" alt="" class="hero-calligraphy-img" />
+            <span class="hero-calligraphy-en">KOSHOW</span>
+          </div>
 
           <div class="relative z-10 flex items-start sm:items-center justify-between gap-3">
             <div class="flex items-center gap-3.5 min-w-0">
@@ -198,9 +226,9 @@
               <div class="min-w-0">
                 <div class="flex items-center gap-2 flex-wrap">
                   <span x-show="!isPhonePortrait" class="seal-badge px-2.5 py-0.5 text-[11px] shrink-0" x-text="site.owner_name || '虚空光影'">虚空光影</span>
-                  <h2 class="font-serif-cn font-bold text-white truncate" :class="isPhonePortrait ? 'text-base' : 'text-xl sm:text-2xl'" x-text="site.name || '虚空光影素材库'">虚空光影素材库</h2>
+                  <h2 class="font-serif-cn font-bold text-white tracking-wider truncate" :class="isPhonePortrait ? 'text-base' : 'text-xl sm:text-2xl'" x-text="site.name || '空影'">空影</h2>
                 </div>
-                <p class="text-xs text-slate-300/90 mt-1 truncate" x-text="site.slogan || '保持好奇 披荆斩棘'">保持好奇 披荆斩棘</p>
+                <p class="text-xs text-slate-300/90 mt-1 truncate" x-text="site.slogan || '个人IP历史素材管理平台 · 保持好奇 披荆斩棘'">个人IP历史素材管理平台 · 保持好奇 披荆斩棘</p>
               </div>
             </div>
 
@@ -1404,8 +1432,9 @@
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 opacity-75">
-          <div>
-            Copyright © 2027 虚空光影 · 保持好奇 披荆斩棘
+          <div class="flex items-center gap-2">
+            <img src="/static/assets/default-logo.png?v=2" alt="" class="w-4 h-4 rounded object-cover opacity-85 shrink-0" />
+            <span>空影（koshow）· 个人IP历史素材管理平台 · Copyright © 2027 虚空光影 · 保持好奇 披荆斩棘</span>
           </div>
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>
@@ -2594,7 +2623,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div class="font-semibold text-sm">🎨 个性化与空间外观</div>
-              <div class="text-[11px] opacity-65">默认展示虚空光影视觉标识，您可随时上传自己的头像、Banner 与 Logo，或修改资源库名称与 Slogan</div>
+              <div class="text-[11px] opacity-65">默认展示「空影 (koshow)」视觉标识，您可随时上传自己的头像、Banner 与 Logo，或修改资源库名称与 Slogan</div>
             </div>
             <div class="inline-flex rounded-lg border border-[var(--border-subtle)] overflow-hidden text-[11px]">
               <button
@@ -2615,7 +2644,7 @@
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label class="font-semibold block mb-1">资源库名称</label>
-              <input type="text" x-model="settingsForm.site.name" placeholder="例如：虚空光影素材库" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]" />
+              <input type="text" x-model="settingsForm.site.name" placeholder="例如：空影" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]" />
             </div>
             <div>
               <label class="font-semibold block mb-1">创作者 / 品牌名</label>
@@ -2623,9 +2652,14 @@
             </div>
             <div>
               <label class="font-semibold block mb-1">主页 Slogan</label>
-              <input type="text" x-model="settingsForm.site.slogan" placeholder="例如：保持好奇 披荆斩棘" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]" />
+              <input type="text" x-model="settingsForm.site.slogan" placeholder="例如：个人IP历史素材管理平台 · 保持好奇 披荆斩棘" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)]" />
             </div>
           </div>
+
+          <label class="inline-flex items-center gap-2 text-[11px] opacity-85 cursor-pointer self-start select-none">
+            <input type="checkbox" x-model="settingsForm.site.show_brand_watermark" />
+            <span>在顶部开屏 Banner 底层显示「空影」书法氛围水印</span>
+          </label>
 
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <!-- Avatar -->

@@ -2142,7 +2142,7 @@ def _start_heartbeat_thread(server_url: str, cfg: dict[str, Any]) -> None:
 def main() -> None:
     _ensure_homebrew_path()
     cfg = load_helper_config()
-    parser = argparse.ArgumentParser(description="虚空光影智能素材检索工具 · 本机联动与环境自检助手")
+    parser = argparse.ArgumentParser(description="空影 (koshow) · 个人IP历史素材管理平台 · 本机联动与环境自检助手")
     parser.add_argument("--host", default=cfg["host"], help="监听地址（默认 127.0.0.1）")
     parser.add_argument("--port", type=int, default=cfg["port"], help="监听端口（默认 18923）")
     parser.add_argument("--check", action="store_true", help="输出本机 FFmpeg / Whisper 环境自检结果并退出")

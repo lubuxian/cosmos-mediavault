@@ -26,9 +26,9 @@
 
 function mediaVaultApp() {
   return {
-    site: { name: "虚空光影素材库", owner_name: "虚空光影", slogan: "保持好奇 披荆斩棘", default_theme: "light", branding_versions: {} },
+    site: { name: "空影", owner_name: "虚空光影", slogan: "个人IP历史素材管理平台 · 保持好奇 披荆斩棘", default_theme: "light", show_brand_watermark: true, branding_versions: {} },
     theme: "light",
-    appVersion: "1.0.0",
+    appVersion: "1.1.0",
     updateInfo: null,
     updateChecking: false,
     updateApplying: false,
@@ -188,10 +188,11 @@ function mediaVaultApp() {
     // Settings & Cache State
     settingsForm: {
       site: {
-        name: "虚空光影素材库",
+        name: "空影",
         owner_name: "虚空光影",
-        slogan: "保持好奇 披荆斩棘",
+        slogan: "个人IP历史素材管理平台 · 保持好奇 披荆斩棘",
         default_theme: "light",
+        show_brand_watermark: true,
       },
       ai: {
         mode: "gemini",
@@ -423,7 +424,7 @@ function mediaVaultApp() {
         if (resp.ok) {
           if (!this.site.branding_versions) this.site.branding_versions = {};
           this.site.branding_versions[slot] = data.version;
-          this.showToast("已恢复默认虚空光影外观");
+          this.showToast("已恢复默认空影外观");
         }
       } finally {
         this.brandingUploading[slot] = false;
@@ -543,7 +544,9 @@ function mediaVaultApp() {
       this.site = data.site || this.site;
       if (data.version) this.appVersion = data.version;
       if (this.site && this.site.name) {
-        document.title = `${this.site.name} · MediaVault`;
+        document.title = this.site.name === "空影"
+          ? "空影 · 个人IP历史素材管理平台 · koshow"
+          : `${this.site.name} · 空影 (koshow)`;
       }
       try {
         if (!localStorage.getItem("mv_theme") && this.site?.default_theme) {
@@ -2907,10 +2910,11 @@ function mediaVaultApp() {
 
       this.settingsForm = {
         site: {
-          name: siteCfg.name || "虚空光影素材库",
+          name: siteCfg.name || "空影",
           owner_name: siteCfg.owner_name || "虚空光影",
-          slogan: siteCfg.slogan || "保持好奇 披荆斩棘",
+          slogan: siteCfg.slogan || "个人IP历史素材管理平台 · 保持好奇 披荆斩棘",
           default_theme: siteCfg.default_theme || this.theme || "light",
+          show_brand_watermark: siteCfg.show_brand_watermark !== false,
         },
         ai: {
           mode: data.ai.mode || "gemini",

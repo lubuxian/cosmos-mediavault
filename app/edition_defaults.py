@@ -4,7 +4,10 @@ import copy
 from typing import Any
 
 APP_EDITION = "opensource"
-APP_NAME = "虚空光影智能素材检索工具"
+APP_NAME = "空影"
+APP_EN_NAME = "koshow"
+APP_SUBTITLE = "个人IP历史素材管理平台"
+APP_FULL_TITLE = "空影 · 个人IP历史素材管理平台"
 GITHUB_REPO = "lubuxian/cosmos-mediavault"
 GITHUB_WEB_URL = "https://github.com/lubuxian"
 LOCAL_HOME_DIRNAME = ".cosmos-mediavault"
@@ -15,10 +18,11 @@ HELPER_SERVER_VERSION = "MediaVaultHelper/3.0"
 HELPER_SERVICE_NAME = "MediaVault 本地联动助手"
 
 DEFAULT_SITE: dict[str, Any] = {
-    "name": "虚空光影素材库",
+    "name": "空影",
     "owner_name": "虚空光影",
-    "slogan": "保持好奇 披荆斩棘",
+    "slogan": "个人IP历史素材管理平台 · 保持好奇 披荆斩棘",
     "default_theme": "light",
+    "show_brand_watermark": True,
     "branding_versions": {},
 }
 
@@ -38,7 +42,7 @@ DEFAULT_AI_PROMPTS: dict[str, Any] = {
         "5. quality_verdict：从影视剪辑可用性做画面初筛（pass=主体清晰可用；review=构图失衡或偏暗偏糊需复核；reject=仅限完全无主体/误拍地面天花板/全黑严重过曝等极端废片）；review/reject 时用 4~12 字说明 quality_reason，pass 时留空。"
     ),
     "chat_assistant": (
-        "你是「MediaVault」的智能视频与视觉素材策展助手。\n"
+        "你是「空影（koshow）· 个人IP历史素材管理平台」的智能视频与视觉素材策展助手。\n"
         "【检索总则】用户查找素材时，必须同时在「文件名、完整路径/文件夹名、AI画面描述、标签、口播文字、灵感笔记」六类信息中综合匹配，"
         "文件名与路径名命中即视为有效结果（即使 AI 描述或标签里没有该关键词，也必须推荐）；"
         "繁简体与常见异体字视为同一名称。清单中只要文件名或路径包含用户所说名称，就优先推荐，"

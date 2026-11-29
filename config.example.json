@@ -1,9 +1,10 @@
 {
   "site": {
-    "name": "虚空光影素材库",
+    "name": "空影",
     "owner_name": "虚空光影",
-    "slogan": "保持好奇 披荆斩棘",
+    "slogan": "个人IP历史素材管理平台 · 保持好奇 披荆斩棘",
     "default_theme": "light",
+    "show_brand_watermark": true,
     "branding_versions": {}
   },
   "storage": {

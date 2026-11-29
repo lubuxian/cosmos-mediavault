@@ -140,6 +140,76 @@ body {
   );
 }
 
+/* Blurred calligraphy "空影" watermark subtly nestled underneath Hero foreground */
+.hero-calligraphy-watermark {
+  position: absolute;
+  right: 24px;
+  bottom: -6px;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.hero-calligraphy-img {
+  height: clamp(118px, 13.5vw, 178px);
+  width: auto;
+  max-width: 48vw;
+  object-fit: contain;
+  opacity: 0.24;
+  filter: blur(1.6px) drop-shadow(0 0 22px rgba(125, 211, 252, 0.22));
+  mix-blend-mode: screen;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.96) 18%, rgba(0, 0, 0, 0.18) 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.96) 18%, rgba(0, 0, 0, 0.18) 100%);
+}
+
+.hero-calligraphy-watermark.is-custom-banner .hero-calligraphy-img {
+  opacity: 0.12;
+}
+
+.hero-calligraphy-en {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.44em;
+  color: rgba(226, 232, 240, 0.28);
+  margin-top: -10px;
+  margin-right: 12px;
+}
+
+.mobile-calligraphy-watermark {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  width: 46vw;
+  max-width: 210px;
+  z-index: 2;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0.22;
+  filter: blur(1.3px);
+  mix-blend-mode: screen;
+}
+
+@media (max-width: 640px) {
+  .hero-calligraphy-watermark {
+    right: 10px;
+    bottom: 0;
+  }
+  .hero-calligraphy-img {
+    height: 84px;
+    opacity: 0.17;
+  }
+  .hero-calligraphy-en {
+    font-size: 8px;
+    letter-spacing: 0.34em;
+    margin-top: -6px;
+    margin-right: 6px;
+  }
+}
+
 /* Color-neutral darkroom media stage */
 .media-stage {
   color-scheme: only dark;

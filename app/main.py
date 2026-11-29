@@ -3249,11 +3249,6 @@ def api_reset_branding_asset(slot: str) -> dict[str, Any]:
             except Exception:
                 pass
         ver = int(datetime.now(timezone.utc).timestamp())
-        if slot == "logo":
-            try:
-                _sync_macos_app_bundle_icon(out_path)
-            except Exception:
-                pass
         existing_overrides = get_setting(conn, "runtime_overrides", {})
         if not isinstance(existing_overrides, dict):
             existing_overrides = {}

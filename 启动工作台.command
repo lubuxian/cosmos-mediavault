@@ -8,7 +8,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 PORT="${PORT:-8000}"
 
 echo "=================================================="
-echo "  虚空光影智能素材检索工具 · 正在启动工作台..."
+echo "  空影 (koshow) · 个人IP历史素材管理平台 · 正在启动工作台..."
 echo "=================================================="
 
 if [ ! -f "$ROOT_DIR/config.json" ] && [ -f "$ROOT_DIR/config.example.json" ]; then

@@ -164,7 +164,7 @@ def _draw_dashed_rounded_rect(
         cum += seg_len
 
 
-def build_dmg_background(bg_out: Path, version: str) -> None:
+def build_dmg_background(bg_out: Path, version: str, watermark_path: Path | None = None) -> None:
     # Bright Apple Frosted-Light aesthetic so Finder's dark icon labels are 100% sharp and legible.
     # Canvas is 1080x680 (2x supersampled 2160x1360) with the main install UI centered in the 720x460
     # top-left Finder viewport and the clean light backdrop seamlessly continuing beyond 720x460.
@@ -191,6 +191,25 @@ def build_dmg_background(bg_out: Path, version: str) -> None:
     gdraw.ellipse((150 * S, -40 * S, 570 * S, 135 * S), fill=(59, 130, 246, 18))
     glow = glow.filter(ImageFilter.GaussianBlur(radius=42 * S))
     img = Image.alpha_composite(img, glow)
+
+    # Subtle blurred calligraphy watermark in the lower-right backdrop of the Finder window
+    if watermark_path is not None and watermark_path.exists():
+        try:
+            with Image.open(watermark_path) as wm_raw:
+                wm = ImageOps.exif_transpose(wm_raw).convert("RGBA")
+                target_w = 290 * S
+                target_h = max(1, round(wm.height * (target_w / float(wm.width))))
+                wm = wm.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                _, _, _, alpha = wm.split()
+                tinted_alpha = alpha.point(lambda p: int(p * 0.075))
+                ink_layer = Image.new("RGBA", wm.size, (15, 23, 42, 0))
+                ink_layer.putalpha(tinted_alpha)
+                ink_layer = ink_layer.filter(ImageFilter.GaussianBlur(radius=3.2))
+                wm_canvas = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+                wm_canvas.paste(ink_layer, (VW - target_w - 28 * S, 460 * S - target_h - 14 * S), ink_layer)
+                img = Image.alpha_composite(img, wm_canvas)
+        except Exception:
+            pass
 
     # Translucent cards, grid dots, drop-zone ring, arrow & divider drawn on RGBA overlay
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -236,11 +255,11 @@ def build_dmg_background(bg_out: Path, version: str) -> None:
     hint_font = _find_cn_font(12 * S, bold=True)
     small_font = _find_cn_font(10 * S, bold=False)
 
-    title = "虚空光影智能素材检索工具"
+    title = "空影"
     tw = tdraw.textlength(title, font=title_font)
-    tdraw.text((CX - tw / 2, 28 * S), title, font=title_font, fill=(15, 23, 42, 255))
+    tdraw.text((CX - tw / 2, 26 * S), title, font=title_font, fill=(15, 23, 42, 255))
 
-    sub = f"COSMOS MEDIAVAULT · v{version} · macOS 本地开源版"
+    sub = f"KOSHOW · 个人IP历史素材管理平台 · v{version} · macOS 本地开源版"
     sw = tdraw.textlength(sub, font=sub_font)
     tdraw.text((CX - sw / 2, 60 * S), sub, font=sub_font, fill=(71, 85, 105, 245))
 
@@ -266,7 +285,7 @@ def build_tutorial_html(logo_path: Path, html_out: Path, version: str) -> None:
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>虚空光影智能素材检索工具 · 安装与使用教程 (v{version})</title>
+  <title>空影 · 个人IP历史素材管理平台 · 安装与使用教程 (v{version})</title>
   <style>
     :root {{
       --bg: #0b0e14;
@@ -428,18 +447,18 @@ def build_tutorial_html(logo_path: Path, html_out: Path, version: str) -> None:
 <body>
   <main class="wrap">
     <section class="hero">
-      <img src="data:{mime};base64,{logo_b64}" alt="虚空光影 Logo" />
+      <img src="data:{mime};base64,{logo_b64}" alt="空影 Logo" />
       <div>
-        <h1>虚空光影智能素材检索工具 · MediaVault</h1>
+        <h1>空影 · 个人IP历史素材管理平台</h1>
         <p class="tagline">零拷贝管理本地与 NAS 原片 · 720p HDR 色彩映射代理 · 首尾 ≤60s Whisper 口播场记 · 多模态 AI 自动打标与 FCP 无缝联动</p>
-        <span class="badge">macOS 纯本地开源版 v{version}</span>
+        <span class="badge">koshow · macOS 纯本地开源版 v{version}</span>
       </div>
     </section>
 
     <section class="card">
       <h2>📦 第一步：安装与依赖初始化</h2>
       <ol>
-        <li>将压缩包窗口中的 <strong>「虚空光影智能素材检索工具.app」</strong> 拖入右侧 <strong>Applications（应用程序）</strong> 文件夹。</li>
+        <li>将压缩包窗口中的 <strong>「空影.app」</strong> 拖入右侧 <strong>Applications（应用程序）</strong> 文件夹。</li>
         <li><strong>首次运行自动配置依赖</strong>：双击打开后，若检测到本机尚未配备 Python 运行库或 FFmpeg，应用会自动弹出引导窗口。点击 <strong>「一键安装并启动」</strong>，程序会在独立目录 <code>~/.cosmos-mediavault/</code> 自动完成 Python 环境、核心视觉库、FFmpeg 与本地语音引擎的安装。</li>
         <li><strong>海内外双线路安装策略</strong>：安装器优先连接 GitHub / PyPI 官方原生源；若在国内网络下连接超时，会自动切换清华 PyPI 与国内加速镜像，无需手动折腾环境变量。</li>
         <li>安装完成后自动打开浏览器访问 <code>http://127.0.0.1:8000</code>；之后每次启动仅需约 1～2 秒即可直接进入工作台。</li>
@@ -450,12 +469,12 @@ def build_tutorial_html(logo_path: Path, html_out: Path, version: str) -> None:
       <h2>⚠️ 重要：macOS 首次打开「无法验证开发者 / 已损坏」放行方法</h2>
       <p>由于本工具为免费开源个人发布，未购买 Apple 付费开发者公证签名，首次从磁盘镜像拖入「应用程序」后直接双击可能会被系统拦截。请使用以下任意一种方法放行（仅首次需要）：</p>
       <ol>
-        <li><strong>方法 A（最快，推荐）</strong>：打开「应用程序」文件夹，找到 <strong>虚空光影智能素材检索工具</strong>，按住键盘 <code>Control</code> 键同时点击图标（或双指右键点击）→ 选择 <strong>「打开」</strong> → 在弹出的确认窗口中再次点击 <strong>「打开」</strong>。</li>
+        <li><strong>方法 A（最快，推荐）</strong>：打开「应用程序」文件夹，找到 <strong>空影</strong>，按住键盘 <code>Control</code> 键同时点击图标（或双指右键点击）→ 选择 <strong>「打开」</strong> → 在弹出的确认窗口中再次点击 <strong>「打开」</strong>。</li>
         <li><strong>方法 B</strong>：若系统已弹出拦截框，先点击「完成/取消」，打开苹果左上角 <strong>「系统设置 → 隐私与安全性」</strong>，向下滚动找到被阻止的应用提示，点击 <strong>「仍要打开」</strong> 并输入 Mac 开机密码。</li>
         <li><strong>方法 C（终极终端一行放行）</strong>：若 macOS 版本拦截较严（提示“已损坏”），打开系统「终端」，粘贴下方命令后回车即可彻底解除隔离标记：</li>
       </ol>
       <div class="cmd-box">
-        <code id="xattrCmd">xattr -cr "/Applications/虚空光影智能素材检索工具.app"</code>
+        <code id="xattrCmd">xattr -cr "/Applications/空影.app"</code>
         <button type="button" class="copy-btn" onclick="copyCmd()">复制命令</button>
       </div>
     </section>
@@ -500,7 +519,7 @@ def build_tutorial_html(logo_path: Path, html_out: Path, version: str) -> None:
     </section>
 
     <div class="footer">
-      Copyright © 2027 虚空光影 · COSMOS MEDIAVAULT · Open Source Local Edition
+      Copyright © 2027 虚空光影 · 空影 (koshow) · 个人IP历史素材管理平台 · Open Source Local Edition
     </div>
   </main>
 
@@ -524,15 +543,16 @@ def build_tutorial_html(logo_path: Path, html_out: Path, version: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build macOS AppIcon.icns, DMG background, and HTML guide.")
     parser.add_argument("--logo", required=True, type=Path)
-    parser.add_argument("--version", default="1.0.0")
+    parser.add_argument("--version", default="1.1.0")
     parser.add_argument("--icns-out", required=True, type=Path)
     parser.add_argument("--icon-preview-out", type=Path, default=None)
     parser.add_argument("--bg-out", required=True, type=Path)
     parser.add_argument("--html-out", required=True, type=Path)
+    parser.add_argument("--watermark", type=Path, default=None)
     args = parser.parse_args()
 
     build_app_icon_icns(args.logo, args.icns_out, args.icon_preview_out)
-    build_dmg_background(args.bg_out, args.version)
+    build_dmg_background(args.bg_out, args.version, watermark_path=args.watermark)
     build_tutorial_html(args.logo, args.html_out, args.version)
     print(f"ASSETS_BUILT: icns={args.icns_out} bg={args.bg_out} html={args.html_out}")
 
