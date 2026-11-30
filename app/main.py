@@ -49,7 +49,14 @@ from config import (
     translate_incoming_path_for_host,
 )
 from edition_defaults import APP_NAME, DEFAULT_SITE
-from updater import apply_hot_update, check_for_updates, get_current_version
+from updater import (
+    apply_hot_update,
+    check_for_updates,
+    get_active_app_dir_for_restart,
+    get_current_version,
+    get_running_version,
+    get_staged_version,
+)
 from db import (
     checkpoint_wal,
     decode_asset_row,
@@ -405,8 +412,10 @@ def api_health() -> dict[str, Any]:
         return {
             "status": "ok",
             "db_ok": True,
+            "pid": os.getpid(),
             "site": cfg.get("site", {}).get("name", DEFAULT_SITE["name"]),
-            "version": get_current_version(),
+            "version": get_running_version(),
+            "staged_version": get_staged_version(),
             "root_mode": cfg.get("paths", {}).get("active_root_mode", "mac"),
         }
     finally:
@@ -3260,9 +3269,157 @@ def api_reset_branding_asset(slot: str) -> dict[str, Any]:
         conn.close()
 
 
+def _resolve_bind_host_port(request: Request) -> tuple[str, int]:
+    """Resolve active uvicorn bind host/port from CLI argv, request URL, or PORT env."""
+    host = "127.0.0.1"
+    port_val: int | None = None
+    argv = sys.argv or []
+    for idx, arg in enumerate(argv):
+        if arg == "--host" and idx + 1 < len(argv):
+            cand_host = str(argv[idx + 1]).strip()
+            if cand_host:
+                host = cand_host
+        elif arg.startswith("--host="):
+            cand_host = arg.split("=", 1)[1].strip()
+            if cand_host:
+                host = cand_host
+        elif arg == "--port" and idx + 1 < len(argv):
+            try:
+                port_val = int(argv[idx + 1])
+            except ValueError:
+                pass
+        elif arg.startswith("--port="):
+            try:
+                port_val = int(arg.split("=", 1)[1].strip())
+            except ValueError:
+                pass
+
+    if port_val is None and request.url and request.url.port:
+        try:
+            port_val = int(request.url.port)
+        except (TypeError, ValueError):
+            port_val = None
+    if port_val is None:
+        try:
+            port_val = int(os.environ.get("PORT", "8000"))
+        except ValueError:
+            port_val = 8000
+    return host, port_val
+
+
+def _spawn_self_restart(target_app_dir: Path, host: str, port: int) -> None:
+    """Spawn a detached helper process to stop old uvicorn, wait for port release, and exec new uvicorn."""
+    out_log = os.devnull
+    err_log = os.devnull
+    data_dir_env = os.environ.get("VAULT_DATA_DIR", "").strip()
+    if data_dir_env:
+        logs_dir = Path(data_dir_env).expanduser().resolve().parent / "logs"
+        if logs_dir.is_dir():
+            out_log = str(logs_dir / "web.out.log")
+            err_log = str(logs_dir / "web.err.log")
+
+    helper_script = """
+import os, signal, socket, sys, time
+
+old_pid = int(sys.argv[1])
+target_app_dir = sys.argv[2]
+host = sys.argv[3]
+port = int(sys.argv[4])
+out_log = sys.argv[5]
+err_log = sys.argv[6]
+
+time.sleep(0.45)
+
+try:
+    os.kill(old_pid, signal.SIGTERM)
+except ProcessLookupError:
+    pass
+
+probe_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+deadline = time.monotonic() + 10.0
+killed_force = False
+while time.monotonic() < deadline:
+    pid_alive = True
+    try:
+        os.kill(old_pid, 0)
+    except ProcessLookupError:
+        pid_alive = False
+    except PermissionError:
+        pid_alive = True
+
+    if pid_alive and not killed_force and deadline - time.monotonic() < 2.0:
+        try:
+            os.kill(old_pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        killed_force = True
+
+    port_busy = False
+    try:
+        with socket.create_connection((probe_host, port), timeout=0.25):
+            port_busy = True
+    except OSError:
+        port_busy = False
+
+    if not pid_alive and not port_busy:
+        break
+    time.sleep(0.15)
+
+out_fd = os.open(out_log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+err_fd = os.open(err_log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.dup2(out_fd, 1)
+os.dup2(err_fd, 2)
+if out_fd > 2:
+    os.close(out_fd)
+if err_fd > 2:
+    os.close(err_fd)
+
+os.execv(
+    sys.executable,
+    [
+        sys.executable,
+        "-m",
+        "uvicorn",
+        "main:app",
+        "--app-dir",
+        target_app_dir,
+        "--host",
+        host,
+        "--port",
+        str(port),
+    ],
+)
+"""
+
+    subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            helper_script,
+            str(os.getpid()),
+            str(target_app_dir.resolve()),
+            host,
+            str(port),
+            out_log,
+            err_log,
+        ],
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=os.environ.copy(),
+    )
+
+
 @app.get("/api/system/version")
 def api_system_version() -> dict[str, Any]:
-    return {"ok": True, "version": get_current_version(), "app_name": APP_NAME}
+    return {
+        "ok": True,
+        "version": get_running_version(),
+        "staged_version": get_staged_version(),
+        "pid": os.getpid(),
+        "app_name": APP_NAME,
+    }
 
 
 @app.get("/api/system/check-update")
@@ -3275,7 +3432,32 @@ async def api_system_apply_update(request: Request) -> dict[str, Any]:
     host = request.client.host if request.client else ""
     if host not in ("127.0.0.1", "::1", "localhost"):
         raise HTTPException(status_code=403, detail="仅限本机访问执行端内更新")
-    return await run_in_threadpool(apply_hot_update)
+    res = await run_in_threadpool(apply_hot_update)
+    if res.get("ok"):
+        target_app_dir = Path(str(res.get("target_app_dir") or get_active_app_dir_for_restart()))
+        bind_host, bind_port = _resolve_bind_host_port(request)
+        _spawn_self_restart(target_app_dir, bind_host, bind_port)
+        res["restarting"] = True
+        res["previous_pid"] = os.getpid()
+    return res
+
+
+@app.post("/api/system/restart")
+async def api_system_restart(request: Request) -> dict[str, Any]:
+    host = request.client.host if request.client else ""
+    if host not in ("127.0.0.1", "::1", "localhost"):
+        raise HTTPException(status_code=403, detail="仅限本机重启本地服务")
+    target_app_dir = get_active_app_dir_for_restart()
+    bind_host, bind_port = _resolve_bind_host_port(request)
+    prev_pid = os.getpid()
+    _spawn_self_restart(target_app_dir, bind_host, bind_port)
+    return {
+        "ok": True,
+        "restarting": True,
+        "previous_pid": prev_pid,
+        "version": get_staged_version() or get_running_version(),
+        "message": "正在重启本地服务并加载最新版本...",
+    }
 
 
 @app.post("/api/system/shutdown")

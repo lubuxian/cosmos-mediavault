@@ -25,15 +25,40 @@ def _get_update_target_root() -> Path:
     return _get_app_root()
 
 
-def get_current_version() -> str:
-    """Read current version from hot-update directory first, then bundled project root."""
-    for base in (_get_update_target_root(), _get_app_root()):
-        vf = base / "VERSION"
-        if vf.exists():
-            val = vf.read_text(encoding="utf-8", errors="ignore").strip()
-            if val:
-                return val
+def get_running_version() -> str:
+    """Read the version bundled alongside this running process's code root."""
+    vf = _get_app_root() / "VERSION"
+    if vf.exists():
+        val = vf.read_text(encoding="utf-8", errors="ignore").strip()
+        if val:
+            return val
     return "1.0.0"
+
+
+def get_staged_version() -> str:
+    """Read the version in the writable hot-update directory if valid app code exists."""
+    target_root = _get_update_target_root()
+    vf = target_root / "VERSION"
+    if vf.exists() and (target_root / "app" / "main.py").exists():
+        val = vf.read_text(encoding="utf-8", errors="ignore").strip()
+        if val:
+            return val
+    return ""
+
+
+def get_active_app_dir_for_restart() -> Path:
+    """Return the app/ directory that a restarted process should boot from."""
+    target_root = _get_update_target_root()
+    staged_ver = get_staged_version()
+    running_ver = get_running_version()
+    if staged_ver and (target_root / "app" / "main.py").exists() and _parse_semver(staged_ver) >= _parse_semver(running_ver):
+        return (target_root / "app").resolve()
+    return (_get_app_root() / "app").resolve()
+
+
+def get_current_version() -> str:
+    """Always return the actual running code version so stale processes cannot misreport."""
+    return get_running_version()
 
 
 def _parse_semver(ver: str) -> tuple[int, ...]:
@@ -83,7 +108,9 @@ def check_for_updates(timeout: float = 4.5) -> dict[str, Any]:
     Check latest version from GitHub directly first (overseas-friendly),
     then automatically fall back to China-accessible mirrors if direct GitHub is unreachable.
     """
-    current_version = get_current_version()
+    current_version = get_running_version()
+    staged_version = get_staged_version()
+    restart_required = bool(staged_version and is_newer_version(staged_version, current_version))
     repo = GITHUB_REPO
     dmg_filename = "koshow-macOS.dmg"
     dmg_direct = f"https://github.com/{repo}/releases/latest/download/{dmg_filename}"
@@ -151,11 +178,18 @@ def check_for_updates(timeout: float = 4.5) -> dict[str, Any]:
                 "ok": True,
                 "reachable": True,
                 "current_version": current_version,
+                "running_version": current_version,
+                "staged_version": staged_version,
+                "restart_required": restart_required,
                 "latest_version": current_version,
                 "has_update": False,
                 "source": "local_only",
                 "source_label": "仓库尚未发布远程版本",
-                "message": f"当前版本 v{current_version}（GitHub 仓库暂无更高远程版本）",
+                "message": (
+                    f"已下载新版本 v{staged_version}，点击「重启服务应用更新」即可生效（当前运行 v{current_version}）"
+                    if restart_required
+                    else f"当前版本 v{current_version}（GitHub 仓库暂无更高远程版本）"
+                ),
                 "release_notes": "",
                 "release_url": f"https://github.com/{repo}",
                 "dmg_url": dmg_direct,
@@ -165,11 +199,18 @@ def check_for_updates(timeout: float = 4.5) -> dict[str, Any]:
             "ok": False,
             "reachable": False,
             "current_version": current_version,
+            "running_version": current_version,
+            "staged_version": staged_version,
+            "restart_required": restart_required,
             "latest_version": current_version,
             "has_update": False,
             "source": "unreachable",
             "source_label": "网络未连通",
-            "message": "暂时无法连接 GitHub 官方源及国内镜像，请检查网络后重试",
+            "message": (
+                f"已下载新版本 v{staged_version}，点击「重启服务应用更新」即可生效（当前运行 v{current_version}）"
+                if restart_required
+                else "暂时无法连接 GitHub 官方源及国内镜像，请检查网络后重试"
+            ),
             "release_notes": "",
             "release_url": f"https://github.com/{repo}/releases",
             "dmg_url": dmg_direct,
@@ -177,10 +218,20 @@ def check_for_updates(timeout: float = 4.5) -> dict[str, Any]:
         }
 
     has_update = is_newer_version(latest_version, current_version)
+    if has_update:
+        status_msg = f"发现新版本 v{latest_version}（当前运行 v{current_version}，线路：{source_label}）"
+    elif restart_required:
+        status_msg = f"已下载新版本 v{staged_version}，点击「重启服务应用更新」即可生效（当前运行 v{current_version}）"
+    else:
+        status_msg = f"当前已是最新版本 v{current_version}（线路：{source_label}）"
+
     return {
         "ok": True,
         "reachable": True,
         "current_version": current_version,
+        "running_version": current_version,
+        "staged_version": staged_version,
+        "restart_required": restart_required,
         "latest_version": latest_version,
         "has_update": has_update,
         "source": source_used,
@@ -190,11 +241,7 @@ def check_for_updates(timeout: float = 4.5) -> dict[str, Any]:
         "release_url": release_page,
         "dmg_url": dmg_direct,
         "dmg_mirror_url": dmg_mirror,
-        "message": (
-            f"发现新版本 v{latest_version}（当前 v{current_version}，线路：{source_label}）"
-            if has_update
-            else f"当前已是最新版本 v{current_version}（线路：{source_label}）"
-        ),
+        "message": status_msg,
     }
 
 
@@ -283,11 +330,14 @@ def apply_hot_update(timeout: float = 35.0) -> dict[str, Any]:
     except Exception as exc:
         return {"ok": False, "message": f"解压应用更新失败: {exc}"}
 
-    new_ver = get_current_version()
+    vf = target_root / "VERSION"
+    new_ver = vf.read_text(encoding="utf-8", errors="ignore").strip() if vf.exists() else ""
+    new_ver = new_ver or get_staged_version() or get_running_version()
     return {
         "ok": True,
         "version": new_ver,
+        "target_app_dir": str((target_root / "app").resolve()),
         "source_label": used_label,
         "updated_files": updated_files,
-        "message": f"已完成端内更新至 v{new_ver}（共更新 {updated_files} 个文件，线路：{used_label}），重新打开工具即可完全生效。",
+        "message": f"已完成端内更新至 v{new_ver}（共更新 {updated_files} 个文件，线路：{used_label}），正在自动重启服务...",
     }

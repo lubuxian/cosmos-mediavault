@@ -174,7 +174,7 @@
           >
             <span class="hidden sm:inline">系统设置</span>
             <span class="sm:hidden">设置</span>
-            <span x-show="updateInfo && updateInfo.has_update" x-cloak class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[var(--bg-elevated)]" title="发现新版本"></span>
+            <span x-show="updateInfo && (updateInfo.has_update || updateInfo.restart_required)" x-cloak class="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 ring-2 ring-[var(--bg-elevated)]" title="发现新版本或待重启生效"></span>
           </button>
 
           <button
@@ -2723,8 +2723,11 @@
               <button type="button" @click="checkAppUpdate(true)" :disabled="updateChecking" class="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] font-medium disabled:opacity-50">
                 <span x-text="updateChecking ? '正在检查...' : '检查更新'"></span>
               </button>
-              <button x-show="updateInfo && updateInfo.has_update" type="button" @click="applyAppUpdate()" :disabled="updateApplying" class="seal-btn px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50">
-                <span x-text="updateApplying ? '正在拉取更新...' : '⚡ 一键在线更新'"></span>
+              <button x-show="updateInfo && updateInfo.has_update" type="button" @click="applyAppUpdate()" :disabled="updateApplying || updateRestarting" class="seal-btn px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50">
+                <span x-text="updateRestarting ? '正在重启生效...' : (updateApplying ? '正在拉取更新...' : '⚡ 一键在线更新')"></span>
+              </button>
+              <button x-show="updateInfo && updateInfo.restart_required && !updateInfo.has_update" type="button" @click="restartAppService()" :disabled="updateApplying || updateRestarting" class="seal-btn px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50">
+                <span x-text="updateRestarting ? '正在重启生效...' : '🔄 重启服务应用更新'"></span>
               </button>
             </div>
           </div>

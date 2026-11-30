@@ -2085,6 +2085,7 @@ def reconcile_missing_assets(
         grouped.setdefault(mid, []).append(d)
 
     checked = 0
+    relocated_count = 0
     missing_ids: list[int] = []
     skipped_mounts: list[str] = []
     aborted_mounts: list[dict[str, Any]] = []

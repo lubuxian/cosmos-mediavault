@@ -182,9 +182,11 @@ semver_gt() {
 
 ACTIVE_APP_DIR="$PAYLOAD_DIR/app"
 BUNDLED_VER="$(cat "$PAYLOAD_DIR/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "1.0.0")"
+TARGET_VER="$BUNDLED_VER"
 HOT_VER="$(cat "$UPDATE_DIR/VERSION" 2>/dev/null | tr -d '[:space:]' || echo "")"
 if [ -n "$HOT_VER" ] && [ -f "$UPDATE_DIR/app/main.py" ] && semver_gt "$HOT_VER" "$BUNDLED_VER"; then
   ACTIVE_APP_DIR="$UPDATE_DIR/app"
+  TARGET_VER="$HOT_VER"
 fi
 
 export VAULT_DATA_DIR="$DATA_DIR"
@@ -202,7 +204,7 @@ start_helper_if_needed() {
   sleep 0.5
 }
 
-# Reuse existing running instance if already healthy
+# Reuse existing running instance if already healthy (unless a newer disk version is ready)
 if [ -f "$LAST_PORT_FILE" ]; then
   EXISTING_PORT="$(tr -d '[:space:]' < "$LAST_PORT_FILE" || true)"
 else
@@ -210,7 +212,19 @@ else
 fi
 for cand_port in $EXISTING_PORT 8000; do
   [ -n "$cand_port" ] || continue
-  if curl -fsS "http://127.0.0.1:${cand_port}/api/health" >/dev/null 2>&1; then
+  HEALTH_JSON="$(curl -fsS --max-time 2 "http://127.0.0.1:${cand_port}/api/health" 2>/dev/null || true)"
+  if [ -n "$HEALTH_JSON" ]; then
+    RUNNING_VER="$(printf '%s' "$HEALTH_JSON" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+    if [ -n "$RUNNING_VER" ] && semver_gt "$TARGET_VER" "$RUNNING_VER"; then
+      curl -fsS -X POST --max-time 2 "http://127.0.0.1:${cand_port}/api/system/shutdown" >/dev/null 2>&1 || true
+      for _ in {1..24}; do
+        if ! lsof -iTCP:"$cand_port" -sTCP:LISTEN -t >/dev/null 2>&1; then
+          break
+        fi
+        sleep 0.25
+      done
+      break
+    fi
     if [ -x "$VENV_DIR/bin/python" ]; then
       start_helper_if_needed "$VENV_DIR/bin/python"
     fi

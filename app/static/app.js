@@ -28,10 +28,11 @@ function mediaVaultApp() {
   return {
     site: { name: "空影", owner_name: "虚空光影", slogan: "个人IP历史素材管理平台 · 保持好奇 披荆斩棘", default_theme: "light", show_brand_watermark: true, branding_versions: {} },
     theme: "light",
-    appVersion: "1.1.0",
+    appVersion: "1.1.1",
     updateInfo: null,
     updateChecking: false,
     updateApplying: false,
+    updateRestarting: false,
     brandingUploading: { avatar: false, banner: false, logo: false },
     showBanner: true,
     isMobileClient: typeof window !== "undefined" && (
@@ -457,10 +458,42 @@ function mediaVaultApp() {
       }
     },
 
+    async waitForRestartAndReload(previousPid, targetVersion) {
+      this.updateRestarting = true;
+      await new Promise((r) => setTimeout(r, 700));
+      let sawDisconnect = false;
+      for (let i = 0; i < 35; i += 1) {
+        try {
+          const resp = await fetch(`/api/health?_t=${Date.now()}`, { cache: "no-store" });
+          if (resp.ok) {
+            const data = await resp.json().catch(() => ({}));
+            const pidChanged = previousPid && data.pid && Number(data.pid) !== Number(previousPid);
+            const versionMatched = !targetVersion || data.version === targetVersion;
+            if (data.status === "ok" && (pidChanged || (sawDisconnect && versionMatched))) {
+              this.showToast(`已成功切换至 v${data.version || targetVersion}，正在刷新页面...`);
+              setTimeout(() => {
+                window.location.replace(`${window.location.pathname}?updated=${Date.now()}`);
+              }, 350);
+              return true;
+            }
+          } else {
+            sawDisconnect = true;
+          }
+        } catch (_) {
+          sawDisconnect = true;
+        }
+        await new Promise((r) => setTimeout(r, 600));
+      }
+      this.updateRestarting = false;
+      this.showToast("服务重启耗时较长，请稍后手动刷新页面或重新打开空影", "error");
+      return false;
+    },
+
     async applyAppUpdate() {
-      if (this.updateApplying) return;
+      if (this.updateApplying || this.updateRestarting) return;
       if (!confirm("确定立即从 GitHub（或加速镜像）拉取最新源码更新本工具吗？（您的素材库与个人配置完全保留不受影响）")) return;
       this.updateApplying = true;
+      let reloading = false;
       try {
         const resp = await fetch("/api/system/apply-update", { method: "POST" });
         const data = await resp.json().catch(() => ({}));
@@ -469,10 +502,37 @@ function mediaVaultApp() {
           return;
         }
         if (data.version) this.appVersion = data.version;
-        this.showToast(data.message || "更新完成，重启或刷新页面生效");
-        await this.checkAppUpdate(false);
+        if (data.restarting) {
+          this.showToast(`正在自动重启服务以应用 v${data.version || ""} 更新...`);
+          reloading = await this.waitForRestartAndReload(data.previous_pid, data.version);
+        } else {
+          this.showToast(data.message || "更新完成，重启或刷新页面生效");
+          await this.checkAppUpdate(false);
+        }
       } finally {
-        this.updateApplying = false;
+        if (!reloading) {
+          this.updateApplying = false;
+        }
+      }
+    },
+
+    async restartAppService() {
+      if (this.updateRestarting || this.updateApplying) return;
+      this.updateRestarting = true;
+      let reloading = false;
+      try {
+        const resp = await fetch("/api/system/restart", { method: "POST" });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) {
+          this.showToast(data.message || data.detail || "重启服务失败", "error");
+          return;
+        }
+        this.showToast(data.message || "正在重启服务应用更新...");
+        reloading = await this.waitForRestartAndReload(data.previous_pid, data.version);
+      } finally {
+        if (!reloading) {
+          this.updateRestarting = false;
+        }
       }
     },
 
