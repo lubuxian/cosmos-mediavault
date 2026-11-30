@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from config import load_config
 from db import checkpoint_wal, get_connection, get_runtime_config, record_ai_usage, utc_now_iso
-from models_api import estimate_cost_usd, _post_with_retry, redact_secrets
+from models_api import _post_with_retry, detect_advanced_protocol, estimate_cost_usd, redact_secrets
 
 DEFAULT_GEMINI_EMBED_MODEL = "gemini-embedding-001"
 DEFAULT_OPENAI_EMBED_MODEL = "text-embedding-v3"
@@ -58,8 +58,33 @@ def get_embedding_config(cfg: dict[str, Any]) -> dict[str, Any]:
     gc = ai_cfg.get("gemini", {})
     base_url = str(gc.get("base_url") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
     api_key = str(gc.get("api_key") or "").strip()
-    model = str(gc.get("embedding_model") or DEFAULT_GEMINI_EMBED_MODEL).strip()
+    adv_model = str(gc.get("model") or "").strip()
+    proto = detect_advanced_protocol(base_url, adv_model)
     dim = int(gc.get("embedding_dim") or DEFAULT_EMBED_DIM)
+
+    if proto == "openai_compat":
+        default_emb = "openai/text-embedding-3-small" if "openrouter.ai" in base_url.lower() else "text-embedding-3-small"
+        model = str(gc.get("embedding_model") or default_emb).strip()
+        return {
+            "provider": "openai_compat",
+            "model": model,
+            "base_url": base_url,
+            "api_key": api_key,
+            "dim": dim,
+            "enabled": bool(base_url and api_key),
+        }
+
+    if proto == "anthropic":
+        return {
+            "provider": "anthropic",
+            "model": "",
+            "base_url": base_url,
+            "api_key": api_key,
+            "dim": dim,
+            "enabled": False,
+        }
+
+    model = str(gc.get("embedding_model") or DEFAULT_GEMINI_EMBED_MODEL).strip()
     return {
         "provider": "gemini",
         "model": model,

@@ -74,7 +74,7 @@ from db import (
     sync_asset_fts,
     utc_now_iso,
 )
-from models_api import GeminiClient, VisionResult, build_vision_prompt, get_ai_client, redact_secrets
+from models_api import GeminiClient, VisionResult, build_vision_prompt, detect_advanced_protocol, get_ai_client, redact_secrets
 
 ProgressCallback = Callable[[dict[str, Any]], None]
 
@@ -1141,9 +1141,11 @@ def import_selected_paths(
                     progress_cb,
                     {"type": "progress", "index": idx, "total": total, "file": fpath.name, "stage": "ai", "stage_label": "正在联通 AI 视觉识别分析"},
                 )
+                gc_cfg = runtime_cfg.get("ai", {}).get("gemini", {})
                 use_batch = (
                     runtime_cfg.get("ai", {}).get("mode") == "gemini"
-                    and bool(runtime_cfg.get("ai", {}).get("gemini", {}).get("use_batch_api", False))
+                    and detect_advanced_protocol(gc_cfg.get("base_url", ""), gc_cfg.get("model", "")) == "gemini"
+                    and bool(gc_cfg.get("use_batch_api", False))
                 )
                 ai_img_path = _prepare_ai_image(asset_row, fpath, cache_dirs["tmp"], is_batch=use_batch)
                 if ai_img_path and ai_img_path.exists():

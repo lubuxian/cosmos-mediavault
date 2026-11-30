@@ -22,18 +22,17 @@ from urllib.parse import quote
 
 import httpx
 
-SERVER_NAME = "mediavault"
-SERVER_VERSION = "1.0.0"
-DEFAULT_URLS = [
-    os.environ.get("MEDIAVAULT_URL", "").strip() or "http://127.0.0.1:8000",
-    "http://127.0.0.1:8000",
-]
+SERVER_NAME = os.environ.get("MEDIAVAULT_SERVER_NAME", "").strip() or "mediavault"
+SITE_LABEL = os.environ.get("MEDIAVAULT_SITE_LABEL", "").strip() or "空影 MediaVault"
+SERVER_VERSION = "1.1.0"
+_ENV_URL = os.environ.get("MEDIAVAULT_URL", "").strip()
+DEFAULT_URLS = [_ENV_URL] if _ENV_URL else ["http://127.0.0.1:8000"]
 _ACTIVE_BASE_URL: str | None = None
 _ACTIVE_URL_TS: float = 0.0
 
 
 def _log(msg: str) -> None:
-    sys.stderr.write(f"[mediavault-mcp] {msg}\n")
+    sys.stderr.write(f"[{SERVER_NAME}] {msg}\n")
     sys.stderr.flush()
 
 
@@ -120,9 +119,6 @@ def _resolve_local_source_path(asset: dict[str, Any]) -> Path | None:
     sp = str(asset.get("source_path") or "").strip()
     if sp and not sp.startswith("/media/"):
         candidates.append(sp)
-    rel = str(asset.get("relative_path") or "").strip().lstrip("/")
-    if rel and source_path and not source_path.startswith("/media/"):
-        pass
     for c in candidates:
         p = Path(c)
         if p.exists() and p.is_file():
@@ -165,6 +161,7 @@ def _tool_vault_overview(_args: dict[str, Any]) -> dict[str, Any]:
         tree_items = (t_body.get("tree") or [])[:25]
 
     out = {
+        "site_label": SITE_LABEL,
         "server_url": _resolve_base_url(),
         "stats": boot.get("stats") or {},
         "categories": [
@@ -484,7 +481,7 @@ def _tool_vault_rebuild_semantic_index(args: dict[str, Any]) -> dict[str, Any]:
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "vault_overview",
-        "description": "Get an overview of MediaVault: total counts, category slugs, semantic vector coverage, and top directories.",
+        "description": f"Get an overview of {SITE_LABEL}: total counts, category slugs, semantic vector coverage, and top directories.",
         "inputSchema": {
             "type": "object",
             "properties": {},
@@ -493,12 +490,12 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "vault_search",
-        "description": "Search MediaVault using hybrid FTS5 lexical + Gemini semantic vector search across filenames, paths, AI visual summaries, tags, spoken voice notes, and user notes.",
+        "description": f"Search {SITE_LABEL} using hybrid FTS5 lexical + semantic vector search across filenames, paths, AI visual summaries, tags, spoken voice notes, and user notes.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Natural language intent or keywords, e.g. '城市夜景航拍延时' or '极简风格海边空镜'"},
-                "category_slug": {"type": "string", "description": "Optional category slug (e.g. high_freq_broll, ai_generated, code_animation, daily_life, reference_images, works_archive)"},
+                "category_slug": {"type": "string", "description": "Optional category slug (call vault_overview first to see exact category_slug values for this vault)"},
                 "media_type": {"type": "string", "enum": ["video", "image"], "description": "Filter by video or image"},
                 "broll_only": {"type": "boolean", "description": "If true, exclude talking-head A-roll clips"},
                 "favorite_only": {"type": "boolean", "description": "If true, only starred favorites"},
@@ -515,7 +512,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "vault_get_asset",
-        "description": "Fetch full metadata for a single MediaVault asset ID, including marks (I/O ranges), voice_note, summary, tags, and Mac local path.",
+        "description": f"Fetch full metadata for a single {SITE_LABEL} asset ID, including marks (I/O ranges), voice_note, summary, tags, and Mac local path.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -527,7 +524,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "vault_inspect_thumbs",
-        "description": "Fetch thumbnail images for 1 to 6 candidate asset IDs so the agent can visually inspect composition, clarity, and calligraphy legibility before staging.",
+        "description": f"Fetch thumbnail images for 1 to 6 candidate {SITE_LABEL} asset IDs so the agent can visually inspect composition, clarity, and legibility before staging.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -546,7 +543,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "vault_stage_assets",
-        "description": "Copy or symlink selected MediaVault assets directly into a target shot directory (such as <shot_dir>/assets/) and record vault_manifest.json.",
+        "description": f"Copy or symlink selected {SITE_LABEL} assets directly into a target shot directory (such as <shot_dir>/assets/) and record vault_manifest.json.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -575,7 +572,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "vault_rebuild_semantic_index",
-        "description": "Check semantic embedding coverage or trigger incremental embedding index build on the MediaVault server.",
+        "description": f"Check semantic embedding coverage or trigger incremental embedding index build on {SITE_LABEL}.",
         "inputSchema": {
             "type": "object",
             "properties": {

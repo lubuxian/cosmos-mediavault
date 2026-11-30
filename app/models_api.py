@@ -22,7 +22,46 @@ def redact_secrets(text: str) -> str:
     """Redact API keys and bearer tokens from any external error message or URL."""
     cleaned = re.sub(r"([?&]key=)[^&\s\"']+", r"\1REDACTED", str(text or ""))
     cleaned = re.sub(r"(Bearer\s+)[A-Za-z0-9._\-]+", r"\1REDACTED", cleaned)
+    cleaned = re.sub(r"(x-api-key['\":\s]+)[A-Za-z0-9._\-]+", r"\1REDACTED", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bsk-ant-[A-Za-z0-9._\-]{10,}", "sk-ant-REDACTED", cleaned)
     return cleaned
+
+
+def _detect_image_mime(image_path: Path) -> str:
+    """Detect image MIME type from magic header bytes (falls back to image/jpeg)."""
+    try:
+        head = image_path.read_bytes()[:12]
+        if head.startswith(b"\x89PNG\r\n\x1a\n"):
+            return "image/png"
+        if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+            return "image/webp"
+        if head[:4] in (b"GIF8",):
+            return "image/gif"
+    except OSError:
+        pass
+    suf = image_path.suffix.lower()
+    if suf == ".png":
+        return "image/png"
+    if suf == ".webp":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def detect_advanced_protocol(base_url: str, model: str) -> str:
+    """Detect native protocol for Mode A (先进 AI): 'gemini' | 'anthropic' | 'openai_compat'."""
+    u = (base_url or "").strip().lower()
+    m = (model or "").strip().lower()
+    if "openrouter.ai" in u or "api.openai.com" in u or "api.x.ai" in u:
+        return "openai_compat"
+    if "anthropic.com" in u or (m.startswith("claude") and "/" not in m):
+        return "anthropic"
+    if "googleapis.com" in u or "generativelanguage" in u or "/v1beta" in u:
+        return "gemini"
+    if not u:
+        return "gemini" if (not m or "gemini" in m) else "openai_compat"
+    if m.startswith("gemini") and "/" not in m and "openai" not in u:
+        return "gemini"
+    return "openai_compat"
 
 
 def get_model_pricing(model: str) -> dict[str, Any]:
@@ -30,6 +69,20 @@ def get_model_pricing(model: str) -> dict[str, Any]:
     low = (model or "").lower()
     if "embedding" in low:
         in_usd, out_usd, tier = 0.02, 0.00, "语义向量"
+    elif "claude" in low:
+        if "haiku" in low:
+            in_usd, out_usd, tier = 0.80, 4.00, "轻量快速"
+        elif "opus" in low:
+            in_usd, out_usd, tier = 15.00, 75.00, "旗舰高精度"
+        else:
+            in_usd, out_usd, tier = 3.00, 15.00, "旗舰多模态"
+    elif "grok" in low:
+        in_usd, out_usd, tier = 0.30, 0.50, "高速多模态"
+    elif "gpt-" in low or low.startswith(("o3", "o4")):
+        if "mini" in low or "nano" in low:
+            in_usd, out_usd, tier = 0.15, 0.60, "高性价比"
+        else:
+            in_usd, out_usd, tier = 2.50, 10.00, "旗舰多模态"
     elif "flash-lite" in low or "lite" in low:
         in_usd, out_usd, tier = 0.075, 0.30, "极速高性价比"
     elif "flash" in low:
@@ -37,7 +90,7 @@ def get_model_pricing(model: str) -> dict[str, Any]:
     elif "pro" in low:
         in_usd, out_usd, tier = 1.25, 5.00, "旗舰高精度"
     elif "qwen" in low or "glm" in low or "doubao" in low:
-        in_usd, out_usd, tier = 0.14, 0.42, "国产多模态"
+        in_usd, out_usd, tier = 0.14, 0.42, "传统多模态"
     else:
         in_usd, out_usd, tier = 0.15, 0.60, "标准多模态"
 
@@ -659,7 +712,7 @@ class GeminiClient:
 
 
 class OpenAICompatClient:
-    """OpenAI-compatible multimodal client (Qwen-VL / GLM-4V / Doubao / Ollama)."""
+    """OpenAI-compatible multimodal client (OpenAI / OpenRouter / Qwen-VL / GLM-4V / Doubao / Ollama)."""
 
     provider_name = "openai_compat"
 
@@ -670,19 +723,30 @@ class OpenAICompatClient:
         model: str,
         timeout: float = 90.0,
     ) -> None:
-        self.base_url = (base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1").rstrip("/")
+        raw_url = (base_url or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip().rstrip("/")
+        if raw_url.endswith("/chat/completions"):
+            raw_url = raw_url[: -len("/chat/completions")]
+        self.base_url = raw_url
         self.api_key = (api_key or "").strip()
         self.model = (model or "qwen-vl-plus").strip()
         self.timeout = timeout
+
+    def _build_headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        if "openrouter.ai" in self.base_url.lower():
+            headers["HTTP-Referer"] = "https://github.com/lubuxian/cosmos-mediavault"
+            headers["X-Title"] = "MediaVault"
+        return headers
 
     def _vision_chat_completion(self, image_path: Path, prompt: str) -> tuple[str, int, int, int]:
         if not self.api_key and "localhost" not in self.base_url and "127.0.0.1" not in self.base_url:
             raise RuntimeError("未配置 OpenAI 兼容接口 API Key")
 
         b64 = _encode_image_b64(image_path)
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        mime = _detect_image_mime(image_path)
+        headers = self._build_headers()
 
         payload: dict[str, Any] = {
             "model": self.model,
@@ -695,7 +759,7 @@ class OpenAICompatClient:
                         {"type": "text", "text": prompt},
                         {
                             "type": "image_url",
-                            "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                            "image_url": {"url": f"data:{mime};base64,{b64}"},
                         },
                     ],
                 }
@@ -747,9 +811,7 @@ class OpenAICompatClient:
     def chat(self, system_prompt: str, messages: list[dict[str, str]]) -> ChatResult:
         if not self.api_key and "localhost" not in self.base_url and "127.0.0.1" not in self.base_url:
             raise RuntimeError("未配置 OpenAI 兼容接口 API Key")
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = self._build_headers()
 
         chat_msgs = [{"role": "system", "content": system_prompt}]
         for m in messages:
@@ -812,9 +874,7 @@ class OpenAICompatClient:
         )
 
     def test_connection(self) -> tuple[bool, str]:
-        headers = {"Content-Type": "application/json"}
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = self._build_headers()
         try:
             t0 = time.monotonic()
             with _make_httpx_client(timeout=15.0) as client:
@@ -833,7 +893,181 @@ class OpenAICompatClient:
             return False, f"请求异常: {redact_secrets(str(exc))}"
 
 
-def get_ai_client(runtime_cfg: dict[str, Any]) -> GeminiClient | OpenAICompatClient:
+class AnthropicClient:
+    """Anthropic Claude native REST API client (/v1/messages)."""
+
+    provider_name = "anthropic"
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        model: str,
+        timeout: float = 90.0,
+    ) -> None:
+        raw_url = (base_url or "https://api.anthropic.com/v1").strip().rstrip("/")
+        if raw_url.endswith("/messages"):
+            raw_url = raw_url[: -len("/messages")]
+        self.base_url = raw_url
+        self.api_key = (api_key or "").strip()
+        self.model = (model or "claude-sonnet-4-5").strip()
+        self.timeout = timeout
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "Content-Type": "application/json",
+            "x-api-key": self.api_key,
+            "anthropic-version": "2023-06-01",
+        }
+
+    def _vision_message(self, image_path: Path, prompt: str) -> tuple[str, int, int, int]:
+        if not self.api_key:
+            raise RuntimeError("未配置 Claude API Key")
+        b64 = _encode_image_b64(image_path)
+        mime = _detect_image_mime(image_path)
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": 1024,
+            "temperature": 0.2,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": mime, "data": b64},
+                        },
+                        {"type": "text", "text": prompt},
+                    ],
+                }
+            ],
+        }
+        url = f"{self.base_url}/messages"
+        resp = _post_with_retry(url, timeout=self.timeout, headers=self._headers(), json_payload=payload)
+        if resp.status_code != 200:
+            raise RuntimeError(redact_secrets(f"Claude 接口 HTTP {resp.status_code}: {resp.text[:260]}"))
+        body = resp.json()
+        blocks = body.get("content") or []
+        raw_text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+        if not raw_text:
+            raise ValueError(f"Claude 未返回文本内容: {json.dumps(body, ensure_ascii=False)[:300]}")
+        usage = body.get("usage") or {}
+        pt = int(usage.get("input_tokens") or 0)
+        ot = int(usage.get("output_tokens") or 0)
+        return raw_text, pt, ot, pt + ot
+
+    def analyze_image(self, image_path: Path, prompt: str) -> VisionResult:
+        raw_text, pt, ot, tt = self._vision_message(image_path, prompt)
+        parsed = parse_ai_json(raw_text)
+        return VisionResult(
+            is_broll=parsed["is_broll"],
+            summary=parsed["summary"],
+            tags=parsed["tags"],
+            confidence=parsed["confidence"],
+            provider=self.provider_name,
+            model=self.model,
+            raw_text=raw_text,
+            prompt_tokens=pt,
+            output_tokens=ot,
+            total_tokens=tt,
+            estimated_cost_usd=estimate_cost_usd(self.model, pt, ot),
+            quality_verdict=parsed["quality_verdict"],
+            quality_reason=parsed["quality_reason"],
+        )
+
+    def chat(self, system_prompt: str, messages: list[dict[str, str]]) -> ChatResult:
+        if not self.api_key:
+            raise RuntimeError("未配置 Claude API Key")
+        norm_msgs: list[dict[str, str]] = []
+        for m in messages:
+            role = "assistant" if m.get("role") == "assistant" else "user"
+            txt = str(m.get("content") or "").strip()
+            if not txt:
+                continue
+            if not norm_msgs and role == "assistant":
+                continue
+            if norm_msgs and norm_msgs[-1]["role"] == role:
+                norm_msgs[-1]["content"] += "\n" + txt
+            else:
+                norm_msgs.append({"role": role, "content": txt})
+        if not norm_msgs:
+            norm_msgs = [{"role": "user", "content": "hi"}]
+
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "max_tokens": 2048,
+            "temperature": 0.35,
+            "system": system_prompt,
+            "messages": norm_msgs,
+        }
+        url = f"{self.base_url}/messages"
+        resp = _post_with_retry(url, timeout=self.timeout, headers=self._headers(), json_payload=payload)
+        if resp.status_code != 200:
+            raise RuntimeError(redact_secrets(f"Claude 接口 HTTP {resp.status_code}: {resp.text[:260]}"))
+        body = resp.json()
+        blocks = body.get("content") or []
+        raw_text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text").strip()
+        usage = body.get("usage") or {}
+        pt = int(usage.get("input_tokens") or 0)
+        ot = int(usage.get("output_tokens") or 0)
+        tt = pt + ot
+
+        reply = raw_text
+        rec_ids: list[int] = []
+        try:
+            match = re.search(r"\{[\s\S]*\}", raw_text)
+            if match:
+                data = json.loads(match.group(0))
+                if isinstance(data, dict):
+                    reply = str(data.get("reply") or data.get("answer") or raw_text).strip()
+                    raw_ids = data.get("recommended_asset_ids") or data.get("asset_ids") or []
+                    if isinstance(raw_ids, list):
+                        for x in raw_ids:
+                            try:
+                                aid = int(x)
+                                if aid not in rec_ids:
+                                    rec_ids.append(aid)
+                            except (TypeError, ValueError):
+                                pass
+        except Exception:
+            pass
+
+        return ChatResult(
+            reply=reply,
+            recommended_asset_ids=rec_ids[:12],
+            provider=self.provider_name,
+            model=self.model,
+            prompt_tokens=pt,
+            output_tokens=ot,
+            total_tokens=tt,
+            estimated_cost_usd=estimate_cost_usd(self.model, pt, ot),
+        )
+
+    def test_connection(self) -> tuple[bool, str]:
+        if not self.api_key:
+            return False, "未配置 API Key"
+        try:
+            t0 = time.monotonic()
+            with _make_httpx_client(timeout=15.0) as client:
+                resp = client.post(
+                    f"{self.base_url}/messages",
+                    headers=self._headers(),
+                    json={
+                        "model": self.model,
+                        "max_tokens": 16,
+                        "messages": [{"role": "user", "content": "hi"}],
+                    },
+                )
+                ms = int((time.monotonic() - t0) * 1000)
+                if resp.status_code == 200:
+                    pricing = get_model_pricing(self.model)
+                    return True, f"模型 {self.model} 实测调用成功 ({ms}ms · {pricing['hint']})"
+                return False, redact_secrets(f"HTTP {resp.status_code}: {resp.text[:220]}")
+        except Exception as exc:
+            return False, f"请求异常: {redact_secrets(str(exc))}"
+
+
+def get_ai_client(runtime_cfg: dict[str, Any]) -> GeminiClient | OpenAICompatClient | AnthropicClient:
     """Instantiate active multimodal vision client from runtime config."""
     ai_cfg = runtime_cfg.get("ai", {})
     mode = str(ai_cfg.get("mode", "gemini")).lower()
@@ -845,27 +1079,104 @@ def get_ai_client(runtime_cfg: dict[str, Any]) -> GeminiClient | OpenAICompatCli
             model=oc.get("model", "qwen-vl-plus"),
         )
     gc = ai_cfg.get("gemini", {})
+    base_url = gc.get("base_url", "https://generativelanguage.googleapis.com/v1beta")
+    model = gc.get("model", "gemini-3.5-flash-lite")
+    proto = detect_advanced_protocol(base_url, model)
+    if proto == "anthropic":
+        return AnthropicClient(
+            base_url=base_url or "https://api.anthropic.com/v1",
+            api_key=gc.get("api_key", ""),
+            model=model or "claude-sonnet-4-5",
+        )
+    if proto == "openai_compat":
+        return OpenAICompatClient(
+            base_url=base_url or "https://api.openai.com/v1",
+            api_key=gc.get("api_key", ""),
+            model=model or "gpt-4.1-mini",
+        )
     return GeminiClient(
         api_key=gc.get("api_key", ""),
-        model=gc.get("model", "gemini-3.5-flash-lite"),
-        base_url=gc.get("base_url", "https://generativelanguage.googleapis.com/v1beta"),
+        model=model,
+        base_url=base_url,
         auto_fallback=bool(ai_cfg.get("auto_fallback_model", True)),
     )
 
 
+def _list_openai_compat_models(base_url: str, api_key: str) -> tuple[bool, list[dict[str, str]], str]:
+    clean_base = (base_url or "").strip().rstrip("/")
+    if not clean_base:
+        return False, [], "请先填写 Base URL"
+    if clean_base.endswith("/chat/completions"):
+        clean_base = clean_base[: -len("/chat/completions")]
+    headers: dict[str, str] = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    if "openrouter.ai" in clean_base.lower():
+        headers["HTTP-Referer"] = "https://github.com/lubuxian/cosmos-mediavault"
+        headers["X-Title"] = "MediaVault"
+    try:
+        with _make_httpx_client(timeout=15.0) as client:
+            resp = client.get(f"{clean_base}/models", headers=headers)
+            if resp.status_code in (404, 405):
+                return False, [], "该服务商未开放 /models 列表接口，请手动填写模型名称"
+            if resp.status_code != 200:
+                return False, [], f"拉取失败 (HTTP {resp.status_code})"
+            body = resp.json()
+            raw_items = body.get("data") or body.get("models") or []
+            models: list[dict[str, str]] = []
+            for item in raw_items:
+                mid = str(item.get("id") or item.get("name") or "").strip()
+                if mid:
+                    models.append({"id": mid, "label": mid})
+            models.sort(key=lambda x: x["id"])
+            return True, models, f"已拉取 {len(models)} 个模型"
+    except Exception as exc:
+        return False, [], f"拉取异常: {redact_secrets(str(exc))}"
+
+
 def list_available_models(runtime_cfg: dict[str, Any]) -> tuple[bool, list[dict[str, str]], str]:
-    """Fetch live available vision/multimodal models from Gemini or OpenAI-compatible /models API."""
+    """Fetch live available vision/multimodal models for Mode A (Gemini/OpenAI/Claude/OpenRouter) or Mode B."""
     ai_cfg = runtime_cfg.get("ai", {})
     mode = str(ai_cfg.get("mode", "gemini")).lower()
 
     if mode == "gemini":
         gc = ai_cfg.get("gemini", {})
         api_key = (gc.get("api_key") or "").strip()
-        base_url = (gc.get("base_url") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+        base_url = (gc.get("base_url") or "https://generativelanguage.googleapis.com/v1beta").strip().rstrip("/")
+        model = (gc.get("model") or "").strip()
+        proto = detect_advanced_protocol(base_url, model)
+
+        if proto == "anthropic":
+            if not api_key:
+                return False, [], "请先填写 API Key"
+            clean_base = base_url[:-len("/messages")] if base_url.endswith("/messages") else base_url
+            try:
+                with _make_httpx_client(timeout=15.0) as client:
+                    resp = client.get(
+                        f"{clean_base}/models",
+                        headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                    )
+                    if resp.status_code != 200:
+                        return False, [], f"拉取失败 (HTTP {resp.status_code})"
+                    body = resp.json()
+                    models = []
+                    for item in body.get("data") or []:
+                        mid = str(item.get("id") or "").strip()
+                        if not mid:
+                            continue
+                        dname = str(item.get("display_name") or mid).strip()
+                        models.append({"id": mid, "label": f"{dname} ({mid})" if dname != mid else mid})
+                    return True, models, f"已拉取 {len(models)} 个 Claude 模型"
+            except Exception as exc:
+                return False, [], f"拉取异常: {redact_secrets(str(exc))}"
+
+        if proto == "openai_compat":
+            return _list_openai_compat_models(base_url, api_key)
+
         if not api_key:
-            return False, [], "请先填写 Gemini API Key 或配置环境变量 GEMINI_API_KEY"
+            return False, [], "请先填写 API Key 或配置环境变量 GEMINI_API_KEY"
         try:
-            models: list[dict[str, str]] = []
+            models = []
             page_token = ""
             with _make_httpx_client(timeout=15.0) as client:
                 for _ in range(3):
@@ -891,36 +1202,15 @@ def list_available_models(runtime_cfg: dict[str, Any]) -> tuple[bool, list[dict[
                     if not page_token:
                         break
             models.sort(key=lambda x: _gemini_cost_rank(x["id"]), reverse=True)
-            return True, models, f"已拉取 {len(models)} 个 Gemini 列表模型（点击「检测可用模型」可实测可调用状态）"
+            return True, models, f"已拉取 {len(models)} 个列表模型（点击「检测可用模型」可实测可调用状态）"
         except Exception as exc:
             return False, [], f"拉取异常: {redact_secrets(str(exc))}"
 
     oc = ai_cfg.get("openai_compat", {})
-    api_key = (oc.get("api_key") or "").strip()
-    base_url = (oc.get("base_url") or "").rstrip("/")
-    if not base_url:
-        return False, [], "请先填写 Base URL"
-    headers: dict[str, str] = {}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    try:
-        with _make_httpx_client(timeout=15.0) as client:
-            resp = client.get(f"{base_url}/models", headers=headers)
-            if resp.status_code in (404, 405):
-                return False, [], "该服务商未开放 /models 列表接口，请手动填写模型名称"
-            if resp.status_code != 200:
-                return False, [], f"拉取失败 (HTTP {resp.status_code})"
-            body = resp.json()
-            raw_items = body.get("data") or body.get("models") or []
-            models = []
-            for item in raw_items:
-                mid = str(item.get("id") or item.get("name") or "").strip()
-                if mid:
-                    models.append({"id": mid, "label": mid})
-            models.sort(key=lambda x: x["id"])
-            return True, models, f"已拉取 {len(models)} 个模型"
-    except Exception as exc:
-        return False, [], f"拉取异常: {redact_secrets(str(exc))}"
+    return _list_openai_compat_models(
+        oc.get("base_url") or "",
+        (oc.get("api_key") or "").strip(),
+    )
 
 
 def probe_callable_models(runtime_cfg: dict[str, Any]) -> dict[str, Any]:
@@ -930,11 +1220,16 @@ def probe_callable_models(runtime_cfg: dict[str, Any]) -> dict[str, Any]:
     """
     ai_cfg = runtime_cfg.get("ai", {})
     mode = str(ai_cfg.get("mode", "gemini")).lower()
+    gc = ai_cfg.get("gemini", {})
+    adv_proto = detect_advanced_protocol(gc.get("base_url", ""), gc.get("model", "")) if mode == "gemini" else mode
 
-    if mode != "gemini":
+    if mode != "gemini" or adv_proto != "gemini":
         client = get_ai_client(runtime_cfg)
         ok, msg = client.test_connection()
-        cur_m = str(ai_cfg.get("openai_compat", {}).get("model") or "qwen-vl-plus")
+        if mode == "gemini":
+            cur_m = str(gc.get("model") or client.model)
+        else:
+            cur_m = str(ai_cfg.get("openai_compat", {}).get("model") or "qwen-vl-plus")
         pricing = get_model_pricing(cur_m)
         return {
             "ok": ok,
@@ -954,7 +1249,6 @@ def probe_callable_models(runtime_cfg: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    gc = ai_cfg.get("gemini", {})
     api_key = (gc.get("api_key") or "").strip()
     base_url = (gc.get("base_url") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
     cur_model = (gc.get("model") or "gemini-3.5-flash-lite").strip()
@@ -965,7 +1259,7 @@ def probe_callable_models(runtime_cfg: dict[str, Any]) -> dict[str, Any]:
             "mode": "gemini",
             "current_model": cur_model,
             "recommended_model": "",
-            "message": "请先填写 Gemini API Key",
+            "message": "请先填写 API Key",
             "results": [],
         }
 

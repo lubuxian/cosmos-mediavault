@@ -120,6 +120,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<EOF
   <string>${VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
+  <key>LSUIElement</key>
+  <true/>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>CFBundleURLTypes</key>
@@ -196,6 +198,7 @@ start_helper_if_needed() {
     return 0
   fi
   nohup "$py_exe" "$ACTIVE_APP_DIR/mac_helper.py" >"$LOG_DIR/helper.out.log" 2>"$LOG_DIR/helper.err.log" </dev/null &
+  disown 2>/dev/null || true
   sleep 0.5
 }
 
@@ -347,6 +350,7 @@ echo ""
 echo "==> 依赖配置完成！正在启动空影 (koshow) 工作台..."
 if ! curl -fsS http://127.0.0.1:18923/health >/dev/null 2>&1; then
   nohup "\$PY_BIN" "\$ACTIVE_APP_DIR/mac_helper.py" >"\$LOG_DIR/helper.out.log" 2>"\$LOG_DIR/helper.err.log" </dev/null &
+  disown 2>/dev/null || true
   sleep 0.6
 fi
 
@@ -360,6 +364,7 @@ done
 echo "\$PORT" > "\$LAST_PORT_FILE"
 
 nohup "\$PY_BIN" -m uvicorn main:app --app-dir "\$ACTIVE_APP_DIR" --host 127.0.0.1 --port "\$PORT" >"\$LOG_DIR/web.out.log" 2>"\$LOG_DIR/web.err.log" </dev/null &
+disown 2>/dev/null || true
 for _ in {1..30}; do
   if curl -fsS "http://127.0.0.1:\${PORT}/api/health" >/dev/null 2>&1; then
     break
@@ -390,6 +395,7 @@ done
 echo "$PORT" > "$LAST_PORT_FILE"
 
 nohup "$PY_BIN" -m uvicorn main:app --app-dir "$ACTIVE_APP_DIR" --host 127.0.0.1 --port "$PORT" >"$LOG_DIR/web.out.log" 2>"$LOG_DIR/web.err.log" </dev/null &
+disown 2>/dev/null || true
 
 STARTED=0
 for _ in {1..30}; do

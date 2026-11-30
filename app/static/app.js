@@ -2988,6 +2988,24 @@ function mediaVaultApp() {
       });
     },
 
+    applyAdvancedPreset(baseUrl, model) {
+      this.settingsForm.ai.gemini.base_url = baseUrl;
+      this.settingsForm.ai.gemini.model = model;
+      this.availableModels = [];
+      this.modelProbeResults = [];
+      this.fetchAvailableModels(false);
+    },
+
+    isAdvancedGemini() {
+      const u = String(this.settingsForm.ai?.gemini?.base_url || "").trim().toLowerCase();
+      const m = String(this.settingsForm.ai?.gemini?.model || "").trim().toLowerCase();
+      if (u.includes("openrouter.ai") || u.includes("api.openai.com") || u.includes("api.x.ai")) return false;
+      if (u.includes("anthropic.com") || (m.startsWith("claude") && !m.includes("/"))) return false;
+      if (u.includes("googleapis.com") || u.includes("generativelanguage") || u.includes("/v1beta")) return true;
+      if (!u) return !m || m.includes("gemini");
+      return m.startsWith("gemini") && !m.includes("/") && !u.includes("openai");
+    },
+
     applyOpenAIPreset(baseUrl, model) {
       this.settingsForm.ai.openai_compat.base_url = baseUrl;
       this.settingsForm.ai.openai_compat.model = model;
