@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import importlib.util
+import io
 import json
 import os
 import platform
@@ -20,6 +22,7 @@ import urllib.request
 from urllib.parse import parse_qs, urlparse
 import uuid
 import xml.sax.saxutils as saxutils
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -29,10 +32,11 @@ DEFAULT_PORT = 18923
 
 
 def _ensure_homebrew_path() -> None:
-    """Prepend Homebrew /usr/local bin directories so LaunchAgent processes locate ffmpeg/ffprobe."""
+    """Prepend local helper bin/ and Homebrew /usr/local bin directories so LaunchAgent locates ffmpeg/ffprobe."""
     current = os.environ.get("PATH", "")
     parts = [p for p in current.split(os.pathsep) if p]
-    for extra in ("/opt/homebrew/bin", "/usr/local/bin"):
+    local_bin = str(Path(__file__).resolve().parent.parent / "bin")
+    for extra in ("/usr/local/bin", "/opt/homebrew/bin", local_bin):
         if os.path.isdir(extra) and extra not in parts:
             parts.insert(0, extra)
     os.environ["PATH"] = os.pathsep.join(parts)
@@ -177,6 +181,31 @@ def get_helper_cache_stats(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
+def _find_tool_path(tool: str, project_root: str = "") -> str:
+    """Resolve executable path for ffmpeg/ffprobe across project bin/, Homebrew, and PATH."""
+    cands: list[Path] = []
+    if project_root:
+        cands.append(Path(project_root) / "bin" / tool)
+    cands.extend(
+        [
+            Path(__file__).resolve().parent.parent / "bin" / tool,
+            Path.home() / ".cosmos-mediavault" / "bin" / tool,
+            Path("/opt/homebrew/bin") / tool,
+            Path("/usr/local/bin") / tool,
+        ]
+    )
+    for cand in cands:
+        try:
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return str(cand)
+        except OSError:
+            pass
+    found = shutil.which(tool) or ""
+    if found and os.access(found, os.X_OK):
+        return found
+    return ""
+
+
 def check_local_environment(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     """Inspect ffmpeg, ffprobe, and local ASR backend availability on this client machine."""
     _ensure_homebrew_path()
@@ -188,12 +217,8 @@ def check_local_environment(cfg: dict[str, Any] | None = None) -> dict[str, Any]
     hostname = socket.gethostname()
     py_exe = _find_project_python(cfg["project_root"])
 
-    ffmpeg_path = shutil.which("ffmpeg") or ""
-    ffprobe_path = shutil.which("ffprobe") or ""
-    if not ffmpeg_path and Path("/opt/homebrew/bin/ffmpeg").exists():
-        ffmpeg_path = "/opt/homebrew/bin/ffmpeg"
-    if not ffprobe_path and Path("/opt/homebrew/bin/ffprobe").exists():
-        ffprobe_path = "/opt/homebrew/bin/ffprobe"
+    ffmpeg_path = _find_tool_path("ffmpeg", cfg["project_root"])
+    ffprobe_path = _find_tool_path("ffprobe", cfg["project_root"])
 
     has_mlx = (os_name == "Darwin" and arch == "arm64" and _probe_python_module(py_exe, "mlx_whisper"))
     has_fw = _probe_python_module(py_exe, "faster_whisper")
@@ -230,6 +255,89 @@ def get_install_status() -> dict[str, Any]:
         return snap
 
 
+def _verify_binary_runnable(bin_path: Path) -> bool:
+    try:
+        if not (bin_path.is_file() and os.access(bin_path, os.X_OK)):
+            return False
+        proc = subprocess.run([str(bin_path), "-version"], capture_output=True, timeout=10, check=False)
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+def _download_static_ffmpeg_macos(bin_dir: Path, log_fn=None) -> tuple[bool, str]:
+    """Download native arm64/amd64 static ffmpeg & ffprobe binaries for macOS without requiring Homebrew."""
+    is_arm = platform.machine().lower() in ("arm64", "aarch64")
+    mr_arch = "arm64" if is_arm else "amd64"
+    gh_arch = "arm64" if is_arm else "x64"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    targets = ("ffmpeg", "ffprobe")
+
+    try:
+        for tool in targets:
+            existing = _find_tool_path(tool, str(bin_dir.parent))
+            if existing and _verify_binary_runnable(Path(existing)):
+                continue
+
+            extracted_path = bin_dir / tool
+            sources = [
+                ("martin-riedl.de", "zip", f"https://ffmpeg.martin-riedl.de/redirect/latest/macos/{mr_arch}/snapshot/{tool}.zip"),
+                ("GitHub ffmpeg-static", "bin", f"https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/{tool}-darwin-{gh_arch}"),
+                ("gh-proxy 国内镜像", "bin", f"https://gh-proxy.com/https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/{tool}-darwin-{gh_arch}"),
+            ]
+
+            installed_ok = False
+            last_err = ""
+            for src_label, kind, url in sources:
+                try:
+                    if log_fn:
+                        log_fn(f"正在免 Homebrew 下载静态原生 {tool} ({mr_arch} · {src_label})...")
+                    req = urllib.request.Request(url, headers={"User-Agent": "MediaVault/1.0"})
+                    with urllib.request.urlopen(req, timeout=120) as resp:
+                        raw_bytes = resp.read()
+                    if not raw_bytes or len(raw_bytes) < 1024 * 1024:
+                        last_err = f"{src_label} 返回内容异常"
+                        continue
+
+                    if kind == "zip":
+                        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                            member = next(
+                                (m for m in zf.infolist() if not m.is_dir() and Path(m.filename).name == tool),
+                                None,
+                            )
+                            if member is None:
+                                last_err = f"{src_label} 压缩包内未找到 {tool}"
+                                continue
+                            with zf.open(member) as src_fh, extracted_path.open("wb") as dst_fh:
+                                shutil.copyfileobj(src_fh, dst_fh)
+                    else:
+                        extracted_path.write_bytes(raw_bytes)
+
+                    os.chmod(extracted_path, 0o755)
+                    subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(extracted_path)], capture_output=True, check=False)
+                    subprocess.run(["codesign", "--force", "--sign", "-", str(extracted_path)], capture_output=True, check=False)
+                    if _verify_binary_runnable(extracted_path):
+                        installed_ok = True
+                        break
+                    last_err = f"{src_label} 下载的 {tool} 无法通过 -version 校验"
+                except Exception as exc:
+                    last_err = f"{src_label} 下载失败: {exc}"
+
+            if not installed_ok:
+                return False, last_err or f"{tool} 多源下载均失败"
+
+        cur_path = os.environ.get("PATH", "")
+        parts = [p for p in cur_path.split(os.pathsep) if p]
+        if str(bin_dir) not in parts:
+            os.environ["PATH"] = os.pathsep.join([str(bin_dir), *parts])
+
+        if _find_tool_path("ffmpeg", str(bin_dir.parent)) and _find_tool_path("ffprobe", str(bin_dir.parent)):
+            return True, f"静态原生 FFmpeg & FFprobe ({mr_arch}) 安装并校验成功"
+        return False, "静态 FFmpeg/FFprobe 解压完成但无法在路径中定位"
+    except Exception as exc:
+        return False, f"静态下载 FFmpeg 失败: {exc}"
+
+
 def start_client_install(cfg: dict[str, Any] | None = None) -> tuple[bool, str]:
     """Run safe allowlisted local installation of ffmpeg + Whisper in a background thread."""
     if cfg is None:
@@ -259,13 +367,16 @@ def start_client_install(cfg: dict[str, Any] | None = None) -> tuple[bool, str]:
             # Step 1: FFmpeg
             if not env_info["ffmpeg"] or not env_info["ffprobe"]:
                 if os_name == "Darwin":
-                    brew_bin = shutil.which("brew") or ("/opt/homebrew/bin/brew" if Path("/opt/homebrew/bin/brew").exists() else "")
-                    if not brew_bin:
-                        raise RuntimeError("未检测到 Homebrew，请先访问 https://brew.sh 安装后再执行")
-                    _log("正在通过 Homebrew 安装 ffmpeg...")
-                    proc = subprocess.run([brew_bin, "install", "ffmpeg"], capture_output=True, text=True, check=False)
-                    if proc.returncode != 0:
-                        raise RuntimeError(f"brew install ffmpeg 失败: {proc.stderr[-300:]}")
+                    bin_dir = Path(cfg.get("project_root") or Path(__file__).resolve().parent.parent) / "bin"
+                    ok_static, static_msg = _download_static_ffmpeg_macos(bin_dir, _log)
+                    if not ok_static:
+                        brew_bin = shutil.which("brew") or ("/opt/homebrew/bin/brew" if Path("/opt/homebrew/bin/brew").exists() else "")
+                        if not brew_bin:
+                            raise RuntimeError(f"{static_msg}；且本机未安装 Homebrew")
+                        _log("静态下载受阻，回退通过 Homebrew 安装 ffmpeg...")
+                        proc = subprocess.run([brew_bin, "install", "ffmpeg"], capture_output=True, text=True, check=False)
+                        if proc.returncode != 0:
+                            raise RuntimeError(f"brew install ffmpeg 失败: {proc.stderr[-300:]}")
                 elif os_name == "Windows":
                     _log("正在通过 winget 安装 FFmpeg...")
                     proc = subprocess.run(
@@ -308,6 +419,480 @@ def start_client_install(cfg: dict[str, Any] | None = None) -> tuple[bool, str]:
 
     threading.Thread(target=_worker, daemon=True).start()
     return True, "已启动本地依赖自动安装"
+
+
+def _sanitize_config_for_helper(cfg: dict[str, Any], local_home_placeholder: str = "") -> dict[str, Any]:
+    """Deep-copy config and scrub all API keys, secrets, tokens, or passwords before packaging."""
+    cleaned = copy.deepcopy(cfg or {})
+    sensitive_tokens = ("api_key", "secret", "token", "password")
+
+    def _scrub(node: Any) -> Any:
+        if isinstance(node, dict):
+            out: dict[str, Any] = {}
+            for k, v in node.items():
+                kl = str(k).lower()
+                if any(tok in kl for tok in sensitive_tokens):
+                    if isinstance(v, str):
+                        out[k] = ""
+                    else:
+                        continue
+                else:
+                    out[k] = _scrub(v)
+            return out
+        if isinstance(node, list):
+            return [_scrub(x) for x in node]
+        return node
+
+    sanitized = _scrub(cleaned)
+    if not isinstance(sanitized, dict):
+        sanitized = {}
+
+    if local_home_placeholder:
+        sanitized.setdefault("storage", {})["data_dir"] = f"{local_home_placeholder}/data"
+
+    keep: dict[str, Any] = {}
+    for key in ("site", "paths", "mac_helper", "asr", "storage"):
+        if key in sanitized:
+            keep[key] = sanitized[key]
+    return keep
+
+
+def _build_mac_installer_command_script(
+    *,
+    local_home_name: str,
+    launch_label: str,
+    url_scheme: str,
+    app_display_name: str,
+) -> str:
+    """Generate the self-contained macOS .command installer script (no Homebrew / no CLT prompt)."""
+    script = r'''#!/usr/bin/env bash
+set -euo pipefail
+
+NO_PAUSE=0
+for arg in "$@"; do
+  if [ "$arg" = "--no-pause" ]; then
+    NO_PAUSE=1
+  fi
+done
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PAYLOAD_DIR="$SCRIPT_DIR/.payload"
+LOCAL_HOME="$HOME/__LOCAL_HOME_NAME__"
+BIN_DIR="$LOCAL_HOME/bin"
+VENV_DIR="$LOCAL_HOME/.venv"
+LOG_DIR="$LOCAL_HOME/logs"
+APP_DST="$HOME/Applications/__APP_DISPLAY_NAME__.app"
+LAUNCH_LABEL="__LAUNCH_LABEL__"
+URL_SCHEME="__URL_SCHEME__"
+APP_DISPLAY_NAME="__APP_DISPLAY_NAME__"
+PLIST_DST="$HOME/Library/LaunchAgents/${LAUNCH_LABEL}.plist"
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+UID_NUM="$(id -u)"
+
+echo "============================================================"
+echo "  ${APP_DISPLAY_NAME} · macOS 本机算力一键安装"
+echo "  安装位置: $LOCAL_HOME"
+echo "============================================================"
+
+if [ ! -d "$PAYLOAD_DIR/app" ]; then
+  echo "❌ 未找到安装包负载目录: $PAYLOAD_DIR/app"
+  exit 1
+fi
+
+echo ""
+echo "==> [1/6] 查找或自动安装独立 Python 3.11 环境..."
+mkdir -p "$LOCAL_HOME/app" "$BIN_DIR" "$LOG_DIR" "$LOCAL_HOME/data/cache/whisper" "$LOCAL_HOME/data/cache/tmp" "$HOME/Applications" "$HOME/Library/LaunchAgents"
+
+find_python310_plus() {
+  local cand
+  local -a cands=(
+    "$LOCAL_HOME/python/bin/python3"
+    "/opt/homebrew/bin/python3.11"
+    "/opt/homebrew/bin/python3.12"
+    "/opt/homebrew/bin/python3.13"
+    "/usr/local/bin/python3.11"
+    "/usr/local/bin/python3.12"
+    "/Library/Frameworks/Python.framework/Versions/3.11/bin/python3"
+    "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3"
+  )
+  # Only probe system command python3 when Xcode CLT is already installed to avoid GUI CLT prompt
+  if xcode-select -p >/dev/null 2>&1; then
+    local sys_py
+    sys_py="$(command -v python3 2>/dev/null || true)"
+    if [ -n "$sys_py" ]; then
+      cands+=("$sys_py")
+    fi
+  fi
+  for cand in "${cands[@]}"; do
+    if [ -n "$cand" ] && [ -x "$cand" ]; then
+      if "$cand" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" >/dev/null 2>&1; then
+        echo "$cand"
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+BASE_PY="$(find_python310_plus || true)"
+if [ -z "$BASE_PY" ]; then
+  ARCH="$(uname -m)"
+  if [ "$ARCH" = "arm64" ]; then
+    PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20250212/cpython-3.11.11+20250212-aarch64-apple-darwin-install_only_stripped.tar.gz"
+  else
+    PBS_URL="https://github.com/astral-sh/python-build-standalone/releases/download/20250212/cpython-3.11.11+20250212-x86_64-apple-darwin-install_only_stripped.tar.gz"
+  fi
+  PBS_TAR="/tmp/mv_py311_$$.tar.gz"
+  echo "    本机未检测到 Python 3.10+，正在自动下载便携 Python 3.11..."
+  if ! curl -fL --connect-timeout 15 --max-time 240 -o "$PBS_TAR" "$PBS_URL"; then
+    echo "    官方源连接较慢，正在切换国内加速镜像..."
+    curl -fL --connect-timeout 15 --max-time 300 -o "$PBS_TAR" "https://ghfast.top/$PBS_URL"
+  fi
+  rm -rf "$LOCAL_HOME/python"
+  tar -xzf "$PBS_TAR" -C "$LOCAL_HOME"
+  rm -f "$PBS_TAR"
+  BASE_PY="$LOCAL_HOME/python/bin/python3"
+fi
+echo "    使用 Python: $BASE_PY ($("$BASE_PY" --version 2>&1))"
+
+echo ""
+echo "==> [2/6] 同步助手源码与脱敏挂载配置..."
+cp -f "$PAYLOAD_DIR"/app/*.py "$LOCAL_HOME/app/"
+
+"$BASE_PY" - "$PAYLOAD_DIR/config.json" "$LOCAL_HOME/config.json" "$LOCAL_HOME/data" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+src = Path(sys.argv[1])
+dst = Path(sys.argv[2])
+local_data_dir = sys.argv[3]
+
+new_data = {}
+if src.exists():
+    try:
+        new_data = json.loads(src.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        new_data = {}
+
+existing = {}
+if dst.exists():
+    try:
+        existing = json.loads(dst.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        existing = {}
+
+merged = dict(existing) if isinstance(existing, dict) else {}
+for k in ("site", "mac_helper", "asr"):
+    if isinstance(new_data.get(k), dict) and k not in merged:
+        merged[k] = new_data[k]
+
+old_mounts = (merged.get("paths") or {}).get("mounts") or []
+inc_mounts = (new_data.get("paths") or {}).get("mounts") or []
+seen_ids = set()
+dedup_mounts = []
+for m in [*old_mounts, *inc_mounts]:
+    if not isinstance(m, dict):
+        continue
+    key = (str(m.get("id") or ""), str(m.get("mac_prefix") or ""))
+    if key in seen_ids:
+        continue
+    seen_ids.add(key)
+    dedup_mounts.append(m)
+
+merged.setdefault("paths", {})["mounts"] = dedup_mounts
+merged.setdefault("storage", {})["data_dir"] = local_data_dir
+dst.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
+PY
+
+echo ""
+echo "==> [3/6] 创建虚拟环境并安装算力与本地转写依赖..."
+if [ ! -x "$VENV_DIR/bin/python" ]; then
+  "$BASE_PY" -m venv "$VENV_DIR"
+fi
+VENV_PY="$VENV_DIR/bin/python"
+"$VENV_PY" -m pip install --upgrade pip --timeout 20 --retries 1 >/dev/null 2>&1 || true
+
+HELPER_PKGS=("httpx>=0.27.0" "Pillow>=10.4.0" "pillow-heif>=0.18.0" "opencv-python-headless>=4.10.0" "faster-whisper>=1.1.0")
+if [ "$(uname -m)" = "arm64" ]; then
+  HELPER_PKGS+=("mlx-whisper>=0.4.0")
+fi
+
+if ! "$VENV_PY" -c "import httpx, PIL, pillow_heif, cv2, faster_whisper" >/dev/null 2>&1 || { [ "$(uname -m)" = "arm64" ] && ! "$VENV_PY" -c "import mlx_whisper" >/dev/null 2>&1; }; then
+  echo "    正在安装本地音视频与 Whisper 引擎（清华镜像优先）..."
+  if ! "$VENV_PY" -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --timeout 60 "${HELPER_PKGS[@]}"; then
+    echo "    清华镜像超时，切换官方 PyPI 重试..."
+    "$VENV_PY" -m pip install --timeout 90 "${HELPER_PKGS[@]}"
+  fi
+else
+  echo "    Python 算力与 Whisper 依赖已就绪。"
+fi
+
+echo ""
+echo "==> [4/6] 自动检查与配置原生 FFmpeg / FFprobe（免 Homebrew · 三源冗余）..."
+LAUNCH_PATH="$BIN_DIR:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+FF_ARCH="amd64"
+GH_ARCH="x64"
+if [ "$(uname -m)" = "arm64" ]; then
+  FF_ARCH="arm64"
+  GH_ARCH="arm64"
+fi
+
+find_launch_tool() {
+  local tool="$1"
+  local IFS=':'
+  local dir
+  for dir in $LAUNCH_PATH; do
+    if [ -x "$dir/$tool" ] && "$dir/$tool" -version >/dev/null 2>&1; then
+      echo "$dir/$tool"
+      return 0
+    fi
+  done
+  return 1
+}
+
+for tool in ffmpeg ffprobe; do
+  if find_launch_tool "$tool" >/dev/null 2>&1; then
+    continue
+  fi
+  TMP_ZIP="/tmp/mv_${tool}_$$.zip"
+  TMP_UNPACK="/tmp/mv_${tool}_unpack_$$"
+  TOOL_OK=0
+
+  echo "    [1/3] 尝试从 martin-riedl.de 下载静态原生 ${tool} (${FF_ARCH})..."
+  rm -rf "$TMP_UNPACK" "$TMP_ZIP"
+  mkdir -p "$TMP_UNPACK"
+  if curl -fL --connect-timeout 15 --max-time 180 -o "$TMP_ZIP" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/${FF_ARCH}/snapshot/${tool}.zip"; then
+    unzip -o -q "$TMP_ZIP" -d "$TMP_UNPACK" || true
+    FOUND_BIN="$(find "$TMP_UNPACK" -type f -name "$tool" | head -n 1 || true)"
+    if [ -n "$FOUND_BIN" ]; then
+      mv -f "$FOUND_BIN" "$BIN_DIR/$tool"
+      chmod +x "$BIN_DIR/$tool"
+      xattr -dr com.apple.quarantine "$BIN_DIR/$tool" >/dev/null 2>&1 || true
+      codesign --force --sign - "$BIN_DIR/$tool" >/dev/null 2>&1 || true
+      if "$BIN_DIR/$tool" -version >/dev/null 2>&1; then
+        TOOL_OK=1
+      fi
+    fi
+  fi
+  rm -rf "$TMP_ZIP" "$TMP_UNPACK"
+
+  if [ "$TOOL_OK" -eq 0 ]; then
+    echo "    [2/3] 尝试从 GitHub ffmpeg-static 下载 ${tool} (${GH_ARCH})..."
+    if curl -fL --connect-timeout 15 --max-time 180 -o "$BIN_DIR/$tool" "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/${tool}-darwin-${GH_ARCH}"; then
+      chmod +x "$BIN_DIR/$tool"
+      xattr -dr com.apple.quarantine "$BIN_DIR/$tool" >/dev/null 2>&1 || true
+      codesign --force --sign - "$BIN_DIR/$tool" >/dev/null 2>&1 || true
+      if "$BIN_DIR/$tool" -version >/dev/null 2>&1; then
+        TOOL_OK=1
+      fi
+    fi
+  fi
+
+  if [ "$TOOL_OK" -eq 0 ]; then
+    echo "    [3/3] 尝试从国内 gh-proxy 镜像下载 ${tool} (${GH_ARCH})..."
+    if curl -fL --connect-timeout 15 --max-time 240 -o "$BIN_DIR/$tool" "https://gh-proxy.com/https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/${tool}-darwin-${GH_ARCH}"; then
+      chmod +x "$BIN_DIR/$tool"
+      xattr -dr com.apple.quarantine "$BIN_DIR/$tool" >/dev/null 2>&1 || true
+      codesign --force --sign - "$BIN_DIR/$tool" >/dev/null 2>&1 || true
+      if "$BIN_DIR/$tool" -version >/dev/null 2>&1; then
+        TOOL_OK=1
+      fi
+    fi
+  fi
+
+  if [ "$TOOL_OK" -eq 0 ]; then
+    rm -f "$BIN_DIR/$tool"
+  fi
+done
+
+FFMPEG_FOUND="$(find_launch_tool ffmpeg || true)"
+FFPROBE_FOUND="$(find_launch_tool ffprobe || true)"
+if [ -n "$FFMPEG_FOUND" ] && [ -n "$FFPROBE_FOUND" ]; then
+  echo "    FFmpeg  就绪: $FFMPEG_FOUND"
+  echo "    FFprobe 就绪: $FFPROBE_FOUND"
+else
+  echo "    ⚠️ FFmpeg ($FFMPEG_FOUND) / FFprobe ($FFPROBE_FOUND) 未完全就绪，可安装完成后在网页「系统设置」点击补装。"
+fi
+
+echo ""
+echo "==> [5/6] 注册本地唤醒 App 与开机自启服务..."
+TMP_SCPT="$(mktemp /tmp/mv_helper_XXXX.applescript)"
+cat >"$TMP_SCPT" <<AS_EOF
+on open location this_URL
+	do shell script "launchctl kickstart -k gui/${UID_NUM}/${LAUNCH_LABEL} >/dev/null 2>&1 || launchctl bootstrap gui/${UID_NUM} '${PLIST_DST}' >/dev/null 2>&1 || true"
+end open location
+
+on run
+	do shell script "launchctl kickstart -k gui/${UID_NUM}/${LAUNCH_LABEL} >/dev/null 2>&1 || launchctl bootstrap gui/${UID_NUM} '${PLIST_DST}' >/dev/null 2>&1 || true"
+	display notification "Mac 本机算力助手已在后台待命 (127.0.0.1:18923)" with title "${APP_DISPLAY_NAME}"
+end run
+AS_EOF
+
+rm -rf "$APP_DST"
+osacompile -o "$APP_DST" "$TMP_SCPT"
+rm -f "$TMP_SCPT"
+
+"$BASE_PY" - "$APP_DST/Contents/Info.plist" "$LAUNCH_LABEL" "$APP_DISPLAY_NAME" "$URL_SCHEME" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+p = Path(sys.argv[1])
+label = sys.argv[2]
+app_name = sys.argv[3]
+scheme = sys.argv[4]
+with p.open("rb") as fh:
+    data = plistlib.load(fh)
+
+data["CFBundleIdentifier"] = f"{label}.app"
+data["CFBundleName"] = app_name
+data["LSUIElement"] = True
+data["OSAAppletShowStartupScreen"] = False
+data["NSLocalNetworkUsageDescription"] = "本机算力助手需要访问局域网内的媒体库服务，以协助转码与口播转写。"
+data["CFBundleURLTypes"] = [
+    {
+        "CFBundleURLName": app_name,
+        "CFBundleURLSchemes": [scheme],
+    }
+]
+with p.open("wb") as fh:
+    plistlib.dump(data, fh)
+PY
+
+codesign --force --deep --sign - "$APP_DST" >/dev/null 2>&1 || true
+if [ -x "$LSREG" ]; then
+  "$LSREG" -f "$APP_DST" >/dev/null 2>&1 || true
+fi
+
+"$BASE_PY" - "$PLIST_DST" "$LAUNCH_LABEL" "$VENV_PY" "$LOCAL_HOME" "$BIN_DIR" "$LOG_DIR" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+plist_dst = Path(sys.argv[1])
+label = sys.argv[2]
+venv_py = sys.argv[3]
+local_home = sys.argv[4]
+bin_dir = sys.argv[5]
+log_dir = sys.argv[6]
+
+payload = {
+    "Label": label,
+    "ProgramArguments": [venv_py, f"{local_home}/app/mac_helper.py"],
+    "EnvironmentVariables": {
+        "PATH": f"{bin_dir}:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+        "VAULT_CONFIG_PATH": f"{local_home}/config.json",
+        "VAULT_DATA_DIR": f"{local_home}/data",
+    },
+    "RunAtLoad": True,
+    "KeepAlive": True,
+    "StandardOutPath": f"{log_dir}/mac_helper.out.log",
+    "StandardErrorPath": f"{log_dir}/mac_helper.err.log",
+}
+with plist_dst.open("wb") as fh:
+    plistlib.dump(payload, fh)
+PY
+
+launchctl bootout "gui/${UID_NUM}/${LAUNCH_LABEL}" >/dev/null 2>&1 || true
+launchctl unload "$PLIST_DST" >/dev/null 2>&1 || true
+launchctl bootstrap "gui/${UID_NUM}" "$PLIST_DST" 2>/dev/null || launchctl load -w "$PLIST_DST"
+launchctl kickstart -k "gui/${UID_NUM}/${LAUNCH_LABEL}" >/dev/null 2>&1 || true
+
+echo ""
+echo "==> [6/6] 正在验证本机算力助手上线状态..."
+READY=0
+for _ in {1..15}; do
+  if curl -fsS http://127.0.0.1:18923/health >/dev/null 2>&1; then
+    READY=1
+    break
+  fi
+  sleep 0.4
+done
+
+if [ "$READY" -eq 1 ]; then
+  echo "Health: $(curl -fsS http://127.0.0.1:18923/health)"
+  echo "Env:    $(curl -fsS http://127.0.0.1:18923/env/check)"
+  osascript -e "display notification \"已连接 (127.0.0.1:18923)，可以回到浏览器使用全部本机算力功能！\" with title \"${APP_DISPLAY_NAME} 安装成功\"" >/dev/null 2>&1 || true
+  echo ""
+  echo "✅ 本机算力助手安装完成并已开启开机自启！现在可以直接回到浏览器使用。"
+else
+  echo "⚠️ 服务已注册开机自启，但 18923 端口暂未响应，请查看日志: $LOG_DIR/mac_helper.err.log"
+  exit 1
+fi
+
+if [ "$NO_PAUSE" -eq 0 ]; then
+  echo ""
+  read -n 1 -s -r -p "按任意键关闭此窗口..."
+fi
+'''
+    return (
+        script.replace("__LOCAL_HOME_NAME__", local_home_name)
+        .replace("__LAUNCH_LABEL__", launch_label)
+        .replace("__URL_SCHEME__", url_scheme)
+        .replace("__APP_DISPLAY_NAME__", app_display_name)
+    )
+
+
+def build_mac_helper_installer_zip(
+    cfg: dict[str, Any],
+    *,
+    local_home_name: str,
+    launch_label: str,
+    url_scheme: str,
+    app_display_name: str,
+) -> bytes:
+    """Build a self-contained zip containing .command installer + /app/*.py + sanitized config.json."""
+    app_dir = Path(__file__).resolve().parent
+    root_folder = "安装本机算力助手"
+    sanitized_cfg = _sanitize_config_for_helper(cfg, f"~/{local_home_name}")
+    cfg_bytes = json.dumps(sanitized_cfg, ensure_ascii=False, indent=2).encode("utf-8")
+    cmd_text = _build_mac_installer_command_script(
+        local_home_name=local_home_name,
+        launch_label=launch_label,
+        url_scheme=url_scheme,
+        app_display_name=app_display_name,
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for py_file in sorted(app_dir.glob("*.py")):
+            zi = zipfile.ZipInfo(f"{root_folder}/.payload/app/{py_file.name}")
+            zi.create_system = 3
+            zi.external_attr = (0o100644 << 16)
+            zf.writestr(zi, py_file.read_bytes())
+
+        zi_cfg = zipfile.ZipInfo(f"{root_folder}/.payload/config.json")
+        zi_cfg.create_system = 3
+        zi_cfg.external_attr = (0o100644 << 16)
+        zf.writestr(zi_cfg, cfg_bytes)
+
+        zi_cmd = zipfile.ZipInfo(f"{root_folder}/双击一键安装本机助手.command")
+        zi_cmd.create_system = 3
+        zi_cmd.external_attr = (0o100755 << 16)
+        zf.writestr(zi_cmd, cmd_text.encode("utf-8"))
+
+    return buf.getvalue()
+
+
+def build_mac_helper_install_sh(server_origin: str) -> str:
+    """Build a one-line curl|bash installer that fetches installer.zip and runs the setup non-interactively."""
+    origin = str(server_origin or "").strip().rstrip("/")
+    return f"""#!/usr/bin/env bash
+set -euo pipefail
+
+ORIGIN="{origin}"
+TMP_DIR="$(mktemp -d /tmp/mv_helper_install_XXXXXX)"
+cleanup() {{
+  rm -rf "$TMP_DIR"
+}}
+trap cleanup EXIT
+
+echo "==> 正在从 ${{ORIGIN}} 下载 Mac 本机算力助手安装包..."
+curl -fsSL "${{ORIGIN}}/api/helper/installer.zip" -o "$TMP_DIR/installer.zip"
+unzip -o -q "$TMP_DIR/installer.zip" -d "$TMP_DIR"
+bash "$TMP_DIR/安装本机算力助手/双击一键安装本机助手.command" --no-pause
+"""
 
 
 def is_safe_local_path(raw_path: str, cfg: dict[str, Any]) -> bool:
@@ -1200,6 +1785,7 @@ def _run_mac_compute_asr(nas_url: str, body: dict[str, Any], helper_cfg: dict[st
 
 
 def _run_mac_compute_import(nas_url: str, body: dict[str, Any], helper_cfg: dict[str, Any], emit: Any) -> None:
+    _ensure_homebrew_path()
     _ensure_app_on_syspath()
     import httpx
     from PIL import Image, ImageOps
@@ -1213,6 +1799,7 @@ def _run_mac_compute_import(nas_url: str, body: dict[str, Any], helper_cfg: dict
         evaluate_video_quality,
         extract_frame_at,
         generate_proxy_video,
+        has_media_bin,
         is_ignored_name,
         make_asset_uid,
         run_ffprobe,
@@ -1274,6 +1861,10 @@ def _run_mac_compute_import(nas_url: str, body: dict[str, Any], helper_cfg: dict
                         discovered.append((fp.resolve(), subfolder_override or Path(cur_root).name))
 
     total = len(discovered)
+    if total == 0:
+        raise ValueError("所选路径下未发现可入库的图片或视频文件")
+    if any(_resolve_ext_type(fp.suffix, runtime_cfg) == "video" for fp, _ in discovered) and (not has_media_bin("ffmpeg") or not has_media_bin("ffprobe")):
+        raise RuntimeError("当前 Mac 缺少 FFmpeg/FFprobe 组件，请前往网页「系统设置」点击「⚡ 一键安装依赖」自动补装后重试")
     emit({"type": "start", "total": total, "message": f"Mac 本机发现 {total} 个待处理素材"})
 
     with httpx.Client(trust_env=False, timeout=180.0) as client:
@@ -1520,6 +2111,7 @@ def _discover_local_media(body: dict[str, Any], helper_cfg: dict[str, Any]) -> d
 
 
 def _process_one_local_media(body: dict[str, Any], helper_cfg: dict[str, Any]) -> dict[str, Any]:
+    _ensure_homebrew_path()
     _ensure_app_on_syspath()
     from PIL import Image, ImageOps
     Image.MAX_IMAGE_PIXELS = None
@@ -1532,6 +2124,7 @@ def _process_one_local_media(body: dict[str, Any], helper_cfg: dict[str, Any]) -
         evaluate_video_quality,
         extract_frame_at,
         generate_proxy_video,
+        has_media_bin,
         make_asset_uid,
         run_ffprobe,
         save_display_thumb,
@@ -1561,6 +2154,8 @@ def _process_one_local_media(body: dict[str, Any], helper_cfg: dict[str, Any]) -
     force_ai = bool(body.get("force", False))
 
     mtype = _resolve_ext_type(fpath.suffix, runtime_cfg) or "video"
+    if mtype == "video" and (not has_media_bin("ffmpeg") or not has_media_bin("ffprobe")):
+        raise RuntimeError("当前 Mac 缺少 FFmpeg/FFprobe 组件，请前往网页「系统设置」点击「⚡ 一键安装依赖」自动补装后重试")
     stat = fpath.stat()
     if isinstance(existing_asset, dict) and existing_asset:
         source_abs = str(existing_asset.get("source_path") or fpath)

@@ -339,26 +339,86 @@ if ! "\$PY_BIN" -m pip install --timeout 25 --retries 1 "\${ASR_PKGS[@]}"; then
 fi
 
 echo ""
-echo "==> [4/4] 检查 FFmpeg / FFprobe..."
-if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+echo "==> [4/4] 检查 FFmpeg / FFprobe（免 Homebrew · 三源冗余）..."
+FF_ARCH="amd64"
+GH_ARCH="x64"
+if [ "\$(uname -m)" = "arm64" ]; then
+  FF_ARCH="arm64"
+  GH_ARCH="arm64"
+fi
+
+find_valid_media_tool() {
+  local tool="\$1"
+  local dir
+  for dir in "\$BIN_DIR" "/opt/homebrew/bin" "/usr/local/bin" "/usr/bin" "/bin"; do
+    if [ -x "\$dir/\$tool" ] && "\$dir/\$tool" -version >/dev/null 2>&1; then
+      echo "\$dir/\$tool"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if ! find_valid_media_tool ffmpeg >/dev/null 2>&1 || ! find_valid_media_tool ffprobe >/dev/null 2>&1; then
   if command -v brew >/dev/null 2>&1; then
     echo "    检测到 Homebrew，正在执行 brew install ffmpeg..."
     brew install ffmpeg || true
   fi
 fi
 
-if ! command -v ffmpeg >/dev/null 2>&1; then
-  echo "    未检测到 ffmpeg，正在尝试下载静态 FFmpeg 至 \$BIN_DIR..."
-  FF_ZIP="/tmp/cosmos_ffmpeg_\$\$.zip"
-  FP_ZIP="/tmp/cosmos_ffprobe_\$\$.zip"
-  if curl -fL --connect-timeout 15 --max-time 180 -o "\$FF_ZIP" "https://evermeet.cx/ffmpeg/getrelease/ffmpeg/zip"; then
-    unzip -o -q "\$FF_ZIP" -d "\$BIN_DIR" && chmod +x "\$BIN_DIR/ffmpeg"
+for tool in ffmpeg ffprobe; do
+  if find_valid_media_tool "\$tool" >/dev/null 2>&1; then
+    continue
   fi
-  if curl -fL --connect-timeout 15 --max-time 180 -o "\$FP_ZIP" "https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip"; then
-    unzip -o -q "\$FP_ZIP" -d "\$BIN_DIR" && chmod +x "\$BIN_DIR/ffprobe"
+  TOOL_OK=0
+  FF_ZIP="/tmp/cosmos_\${tool}_\$\$.zip"
+  FF_UNPACK="/tmp/cosmos_\${tool}_unpack_\$\$"
+  echo "    [1/3] 尝试从 martin-riedl.de 下载静态原生 \${tool} (\${FF_ARCH}) 至 \$BIN_DIR..."
+  rm -rf "\$FF_UNPACK" "\$FF_ZIP"
+  mkdir -p "\$FF_UNPACK"
+  if curl -fL --connect-timeout 15 --max-time 180 -o "\$FF_ZIP" "https://ffmpeg.martin-riedl.de/redirect/latest/macos/\${FF_ARCH}/snapshot/\${tool}.zip"; then
+    unzip -o -q "\$FF_ZIP" -d "\$FF_UNPACK" || true
+    FOUND_BIN="\$(find "\$FF_UNPACK" -type f -name "\$tool" | head -n 1 || true)"
+    if [ -n "\$FOUND_BIN" ]; then
+      mv -f "\$FOUND_BIN" "\$BIN_DIR/\$tool"
+      chmod +x "\$BIN_DIR/\$tool"
+      xattr -dr com.apple.quarantine "\$BIN_DIR/\$tool" >/dev/null 2>&1 || true
+      codesign --force --sign - "\$BIN_DIR/\$tool" >/dev/null 2>&1 || true
+      if "\$BIN_DIR/\$tool" -version >/dev/null 2>&1; then
+        TOOL_OK=1
+      fi
+    fi
   fi
-  rm -f "\$FF_ZIP" "\$FP_ZIP"
-fi
+  rm -rf "\$FF_ZIP" "\$FF_UNPACK"
+
+  if [ "\$TOOL_OK" -eq 0 ]; then
+    echo "    [2/3] 尝试从 GitHub ffmpeg-static 下载 \${tool} (\${GH_ARCH})..."
+    if curl -fL --connect-timeout 15 --max-time 180 -o "\$BIN_DIR/\$tool" "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/\${tool}-darwin-\${GH_ARCH}"; then
+      chmod +x "\$BIN_DIR/\$tool"
+      xattr -dr com.apple.quarantine "\$BIN_DIR/\$tool" >/dev/null 2>&1 || true
+      codesign --force --sign - "\$BIN_DIR/\$tool" >/dev/null 2>&1 || true
+      if "\$BIN_DIR/\$tool" -version >/dev/null 2>&1; then
+        TOOL_OK=1
+      fi
+    fi
+  fi
+
+  if [ "\$TOOL_OK" -eq 0 ]; then
+    echo "    [3/3] 尝试从国内 gh-proxy 镜像下载 \${tool} (\${GH_ARCH})..."
+    if curl -fL --connect-timeout 15 --max-time 240 -o "\$BIN_DIR/\$tool" "https://gh-proxy.com/https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/\${tool}-darwin-\${GH_ARCH}"; then
+      chmod +x "\$BIN_DIR/\$tool"
+      xattr -dr com.apple.quarantine "\$BIN_DIR/\$tool" >/dev/null 2>&1 || true
+      codesign --force --sign - "\$BIN_DIR/\$tool" >/dev/null 2>&1 || true
+      if "\$BIN_DIR/\$tool" -version >/dev/null 2>&1; then
+        TOOL_OK=1
+      fi
+    fi
+  fi
+
+  if [ "\$TOOL_OK" -eq 0 ]; then
+    rm -f "\$BIN_DIR/\$tool"
+  fi
+done
 
 echo ""
 echo "==> 依赖配置完成！正在启动空影 (koshow) 工作台..."

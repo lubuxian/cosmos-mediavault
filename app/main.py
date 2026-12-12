@@ -25,9 +25,11 @@ from starlette.concurrency import run_in_threadpool
 
 from asr import detect_asr_engine
 from client_helper import (
+    build_fcpxml_for_assets,
+    build_mac_helper_install_sh,
+    build_mac_helper_installer_zip,
     check_local_environment,
     get_install_status,
-    build_fcpxml_for_assets,
     import_media_into_fcp,
     load_helper_config,
     resolve_target_file,
@@ -1720,6 +1722,48 @@ def api_get_current_job() -> dict[str, Any]:
     return {"job": job_manager.get_current(), "history": job_manager.get_history()}
 
 
+class RollbackImportedPayload(BaseModel):
+    asset_ids: list[int] = Field(default_factory=list)
+
+
+class CancelJobsPayload(BaseModel):
+    rollback_imported: bool = False
+
+
+@app.post("/api/jobs/rollback-imported")
+def api_rollback_imported_assets(payload: RollbackImportedPayload) -> dict[str, Any]:
+    clean_ids = list(dict.fromkeys(int(i) for i in (payload.asset_ids or []) if int(i) > 0))
+    if not clean_ids:
+        return {"ok": True, "removed_count": 0}
+    conn, cfg = _open_db()
+    try:
+        res = purge_assets_from_vault(conn, cfg, clean_ids, delete_writable_source=False)
+        return {"ok": True, "removed_count": int(res.get("deleted_count") or 0), **res}
+    finally:
+        conn.close()
+
+
+@app.post("/api/jobs/cancel")
+def api_cancel_jobs(payload: CancelJobsPayload | None = None) -> dict[str, Any]:
+    body = payload or CancelJobsPayload()
+    res = job_manager.cancel_all()
+    removed_count = 0
+    created_ids = [int(i) for i in (res.get("created_asset_ids") or []) if int(i) > 0]
+    if body.rollback_imported and created_ids:
+        conn, cfg = _open_db()
+        try:
+            purge_res = purge_assets_from_vault(conn, cfg, created_ids, delete_writable_source=False)
+            removed_count = int(purge_res.get("deleted_count") or 0)
+        finally:
+            conn.close()
+    return {
+        "ok": True,
+        "cancelled": True,
+        "created_asset_ids": created_ids,
+        "removed_count": removed_count,
+    }
+
+
 # ======================================================================
 # Settings, Live Model Listing & Cache Governance
 # ======================================================================
@@ -1905,6 +1949,38 @@ def api_system_env_install() -> dict[str, Any]:
 @app.get("/api/system/env-install-status")
 def api_system_env_install_status() -> dict[str, Any]:
     return get_install_status()
+
+
+@app.get("/api/helper/installer.zip")
+def api_helper_installer_zip() -> Response:
+    cfg = load_config()
+    zip_bytes = build_mac_helper_installer_zip(
+        cfg,
+        local_home_name=".cosmos-mediavault",
+        launch_label="com.cosmos.mediavault.helper",
+        url_scheme="cosmosvault",
+        app_display_name="空影本机助手",
+    )
+    encoded_name = quote("安装本机算力助手.zip")
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"mediavault-mac-helper-installer.zip\"; filename*=UTF-8''{encoded_name}",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/helper/install.sh")
+def api_helper_install_sh(request: Request) -> Response:
+    origin = str(request.base_url).rstrip("/")
+    script_text = build_mac_helper_install_sh(origin)
+    return Response(
+        content=script_text.encode("utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.get("/api/export/fcpxml")
@@ -2958,6 +3034,8 @@ async def api_worker_ingest_asset(
             v_kws_json = json.dumps(meta.get("voice_keywords") or [], ensure_ascii=False)
             tags_json = json.dumps(meta.get("tags") or [], ensure_ascii=False)
             thumbs_json = json.dumps(saved_thumbs, ensure_ascii=False)
+            pre_existing = conn.execute("SELECT id FROM media_assets WHERE asset_uid = ?", (uid,)).fetchone()
+            is_new_asset = pre_existing is None
 
             conn.execute(
                 """
@@ -3076,7 +3154,13 @@ async def api_worker_ingest_asset(
                 """,
                 (asset_id,),
             ).fetchone()
-            return {"ok": True, "item": decode_asset_row(final_row), "ai_tagged": ai_tagged}
+            return {
+                "ok": True,
+                "asset_id": asset_id,
+                "is_new": is_new_asset,
+                "item": decode_asset_row(final_row),
+                "ai_tagged": ai_tagged,
+            }
         finally:
             conn.close()
 

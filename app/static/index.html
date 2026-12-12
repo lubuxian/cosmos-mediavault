@@ -123,8 +123,8 @@
             x-show="!isMobileClient"
             type="button"
             @click="handleHelperClick()"
-            class="hidden lg:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--border-strong)] text-xs cursor-pointer transition"
-            :title="macHelper.online ? 'Mac 本机助手在线（支持访达定位、视频转码与导入 Final Cut Pro）' : '本机助手未运行，点击尝试自动唤醒'"
+            class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--border-strong)] text-xs cursor-pointer transition"
+            :title="macHelper.online ? 'Mac 本机助手在线（支持访达定位、视频转码与导入 Final Cut Pro）' : '点击自动唤醒或一键安装 Mac 本机算力助手'"
           >
             <span class="w-2 h-2 rounded-full" :class="macHelper.online ? 'bg-emerald-500' : 'bg-zinc-400'"></span>
             <span x-text="macHelper.online ? '本机助手就绪' : '唤醒本机助手'"></span>
@@ -1486,13 +1486,23 @@
       <div class="flex items-center gap-2 min-w-0">
         <span
           class="w-2.5 h-2.5 rounded-full shrink-0"
-          :class="currentJob && (currentJob.status === 'running' || currentJob.status === 'queued') ? 'bg-[var(--accent-seal)] animate-pulse' : (currentJob?.status === 'failed' ? 'bg-red-500' : 'bg-emerald-500')"
+          :class="currentJob && (currentJob.status === 'running' || currentJob.status === 'queued') ? 'bg-[var(--accent-seal)] animate-pulse' : (currentJob?.status === 'failed' ? 'bg-red-500' : (currentJob?.status === 'cancelled' ? 'bg-amber-500' : 'bg-emerald-500'))"
         ></span>
         <span class="text-xs font-semibold truncate" x-text="currentJob ? currentJob.title : '系统操作记录'"></span>
       </div>
       <div class="flex items-center gap-2 shrink-0 text-[11px] font-mono-tech">
         <span x-show="currentJob" x-text="(currentJob?.completed || 0) + '/' + (currentJob?.total || '?')"></span>
-        <button type="button" @click.stop="dismissJobDock()" x-show="!currentJob || (currentJob.status !== 'running' && currentJob.status !== 'queued')" class="opacity-70 hover:opacity-100" title="收起至左下角按钮">✕</button>
+        <button
+          type="button"
+          @click.stop="openJobCancelDialog()"
+          x-show="hasActiveOrQueuedJobs()"
+          class="px-2 py-0.5 rounded-md bg-red-500/15 text-red-500 border border-red-500/35 hover:bg-red-500 hover:text-white text-[10px] font-sans font-semibold transition-colors flex items-center gap-1"
+          title="全局终止全部任务"
+        >
+          <span>✕</span>
+          <span>终止任务</span>
+        </button>
+        <button type="button" @click.stop="dismissJobDock()" x-show="!hasActiveOrQueuedJobs()" class="opacity-70 hover:opacity-100" title="收起至左下角按钮">✕</button>
       </div>
     </div>
 
@@ -1509,6 +1519,27 @@
             <span class="font-medium truncate" x-text="currentJob.current_file || '准备中'"></span>
             <span class="px-2 py-0.5 rounded bg-[var(--accent-seal)]/15 text-[var(--accent-seal)] text-[11px] shrink-0" x-text="currentJob.current_stage_label"></span>
           </div>
+          <div
+            x-show="(currentJob.status === 'running' || currentJob.status === 'queued') && currentJob.pending_items && currentJob.pending_items.length"
+            class="flex flex-col gap-1 pt-1.5 border-t border-[var(--border-subtle)]"
+          >
+            <div class="flex items-center justify-between text-[10px] opacity-65 font-semibold">
+              <span>待处理队列（剩余 <span x-text="currentJob.pending_items.length"></span> 条，点右侧 ✕ 移除）</span>
+            </div>
+            <div class="max-h-28 overflow-y-auto flex flex-col gap-1">
+              <template x-for="it in currentJob.pending_items" :key="it.key">
+                <div class="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded bg-[var(--bg-muted)]/55">
+                  <span class="truncate opacity-85" x-text="it.label"></span>
+                  <button
+                    type="button"
+                    @click="removePendingJobItem(it.key)"
+                    class="shrink-0 w-4 h-4 rounded flex items-center justify-center opacity-60 hover:opacity-100 hover:bg-red-500/20 hover:text-red-500 transition-colors"
+                    title="从待处理队列移除此素材"
+                  >✕</button>
+                </div>
+              </template>
+            </div>
+          </div>
           <div class="max-h-36 overflow-y-auto flex flex-col gap-1 pt-1 border-t border-[var(--border-subtle)]" x-show="currentJob.recent_logs && currentJob.recent_logs.length">
             <template x-for="(lg, idx) in currentJob.recent_logs" :key="idx">
               <div class="flex items-center justify-between gap-2 text-[11px]">
@@ -1524,7 +1555,27 @@
         </div>
       </template>
 
-      <div x-show="!currentJob && jobHistory.length === 0" class="py-3 text-center text-[11px] opacity-65">
+      <div
+        x-show="macJobQueue && macJobQueue.length"
+        class="pt-1.5 border-t border-[var(--border-subtle)] flex flex-col gap-1"
+      >
+        <div class="text-[10px] opacity-65 font-semibold">排队中后台任务（<span x-text="macJobQueue.length"></span> 个）</div>
+        <div class="max-h-24 overflow-y-auto flex flex-col gap-1">
+          <template x-for="qj in macJobQueue" :key="qj.id">
+            <div class="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded bg-amber-500/10 border border-amber-500/20">
+              <span class="truncate text-amber-600 dark:text-amber-300" x-text="qj.title"></span>
+              <button
+                type="button"
+                @click="removeQueuedMacJob(qj.id)"
+                class="shrink-0 w-4 h-4 rounded flex items-center justify-center opacity-70 hover:opacity-100 hover:bg-red-500/20 hover:text-red-500 transition-colors"
+                title="移出排队列表"
+              >✕</button>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <div x-show="!currentJob && jobHistory.length === 0 && (!macJobQueue || macJobQueue.length === 0)" class="py-3 text-center text-[11px] opacity-65">
         当前暂无运行中或历史任务记录
       </div>
 
@@ -1534,7 +1585,7 @@
         <template x-for="hj in jobHistory" :key="hj.job_id">
           <div class="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded bg-[var(--bg-muted)]/60">
             <span class="truncate" x-text="hj.title"></span>
-            <span class="font-mono-tech text-[10px] shrink-0" :class="hj.status === 'failed' ? 'text-red-400' : 'opacity-75'" x-text="hj.completed + '/' + hj.total"></span>
+            <span class="font-mono-tech text-[10px] shrink-0" :class="hj.status === 'failed' ? 'text-red-400' : (hj.status === 'cancelled' ? 'text-amber-500' : 'opacity-75')" x-text="hj.completed + '/' + hj.total"></span>
           </div>
         </template>
       </div>
@@ -1917,19 +1968,19 @@
             </span>
           </div>
 
-          <div x-show="clientEnv.online && (!clientEnv.ffmpeg || !clientEnv.asr_engine || clientEnv.asr_engine === 'none')" class="flex flex-col gap-2 pt-1 border-t border-[var(--border-subtle)]">
-            <p class="text-[11px] opacity-80">检测到当前电脑缺少部分音视频/转写依赖，可直接触发自动安装以启用 720p 代理转码与口播场记转写。</p>
+          <div x-show="clientEnv.online && (!clientEnv.ffmpeg || !clientEnv.ffprobe || !clientEnv.asr_engine || clientEnv.asr_engine === 'none')" class="flex flex-col gap-2 pt-1 border-t border-[var(--border-subtle)]">
+            <p class="text-[11px] opacity-80">检测到当前电脑缺少部分音视频/转写依赖，可直接点击一键补装以启用 720p 代理转码与口播场记转写。</p>
             <div class="flex flex-wrap items-center gap-2">
-              <button type="button" @click="copyInstallCmd()" class="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[11px]">
-                📋 一键复制安装命令
-              </button>
               <button
                 type="button"
                 @click="triggerClientInstall()"
                 :disabled="clientInstallState.running"
                 class="seal-btn px-3 py-1 rounded-lg text-[11px] font-semibold disabled:opacity-50"
               >
-                <span x-text="clientInstallState.running ? '正在安装依赖...' : '⚡ 触发本机助手自动安装'"></span>
+                <span x-text="clientInstallState.running ? '正在安装依赖...' : '⚡ 一键补装缺失依赖'"></span>
+              </button>
+              <button type="button" @click="copyInstallCmd()" class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[10px] opacity-75 hover:opacity-100">
+                复制命令行
               </button>
               <span class="text-[11px] opacity-75 truncate" x-text="clientInstallState.message"></span>
             </div>
@@ -1939,10 +1990,10 @@
             ⚡ 当前已连接 Mac 本机算力（硬件加速转码 + mlx-whisper），全程在 Mac 本机安全高效执行。
           </div>
 
-          <div x-show="!clientEnv.online" class="flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-80">
-            <span>若当前未运行本机联动助手，可先运行安装命令或直接粘贴本地 / 外接磁盘路径入库。</span>
-            <button type="button" @click="copyInstallCmd()" class="px-2 py-1 rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] shrink-0">
-              📋 复制环境安装命令
+          <div x-show="!clientEnv.online" class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span class="opacity-80">这台电脑尚未连接本机算力助手；装好后即可直接挑片转码、转写语音并导入 FCP。</span>
+            <button type="button" @click="openHelperInstallModal('安装本机助手后，导入素材时可直接使用本台 Mac 进行硬件转码与本地语音转写。')" class="seal-btn px-3 py-1.5 rounded-lg text-[11px] font-semibold shrink-0">
+              ⚡ 一键安装本机助手
             </button>
           </div>
         </div>
@@ -3009,10 +3060,16 @@
           <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/70 border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
               <span class="font-semibold mr-1">本机算力检测:</span>
-              <span class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.ffmpeg ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'">
+              <span x-show="!clientConfig.is_mac_server && !clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-600 text-white">
+                未连接本机助手
+              </span>
+              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.ffmpeg ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'">
                 FFmpeg <span x-text="clientEnv.ffmpeg ? '就绪' : '缺失'"></span>
               </span>
-              <span class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.asr_engine && clientEnv.asr_engine !== 'none' ? 'bg-emerald-700 text-white' : 'bg-amber-600 text-white'">
+              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.ffprobe ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'">
+                FFprobe <span x-text="clientEnv.ffprobe ? '就绪' : '缺失'"></span>
+              </span>
+              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.asr_engine && clientEnv.asr_engine !== 'none' ? 'bg-emerald-700 text-white' : 'bg-amber-600 text-white'">
                 Whisper <span x-text="clientEnv.asr_engine && clientEnv.asr_engine !== 'none' ? clientEnv.asr_engine : '未安装'"></span>
               </span>
               <span x-show="clientInstallState.message" class="opacity-75 truncate max-w-[200px]" x-text="clientInstallState.message"></span>
@@ -3026,13 +3083,13 @@
                 x-text="envCheckLoading ? '⏳ 检测中...' : '🔄 检测本机环境'"
               ></button>
               <button
-                x-show="!clientEnv.ffmpeg || !clientEnv.asr_engine || clientEnv.asr_engine === 'none'"
+                x-show="(!clientConfig.is_mac_server && !clientEnv.online) || !clientEnv.ffmpeg || !clientEnv.ffprobe || !clientEnv.asr_engine || clientEnv.asr_engine === 'none'"
                 type="button"
                 @click="triggerClientInstall()"
                 :disabled="clientInstallState.running"
                 class="seal-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold disabled:opacity-50"
               >
-                <span x-text="clientInstallState.running ? '正在安装...' : '⚡ 一键安装依赖'"></span>
+                <span x-text="clientInstallState.running ? '正在安装...' : ((!clientConfig.is_mac_server && !clientEnv.online) ? '⚡ 一键安装本机助手' : '⚡ 一键安装依赖')"></span>
               </button>
             </div>
           </div>
@@ -3259,6 +3316,127 @@
         >
           知道了
         </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- MODAL: MAC HELPER ONE-CLICK INSTALL GUIDE                              -->
+  <!-- ====================================================================== -->
+  <dialog id="helperInstallDialog" x-ref="helperInstallDialog" closedby="any" @close="closeHelperInstallModal()" aria-labelledby="helperInstallDialogTitle">
+    <div class="w-[min(92vw,540px)] flex flex-col bg-[var(--bg-elevated)]">
+      <div class="shrink-0 px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-7 h-7 rounded-lg bg-[var(--accent-seal)]/15 text-[var(--accent-seal)] flex items-center justify-center text-sm shrink-0">⚡</span>
+          <h2 id="helperInstallDialogTitle" class="font-serif-cn text-base font-bold truncate">安装 Mac 本机算力助手（仅需一次）</h2>
+        </div>
+        <button type="button" @click="closeHelperInstallModal()" class="w-8 h-8 rounded-lg bg-[var(--bg-muted)] shrink-0">✕</button>
+      </div>
+
+      <div class="p-5 flex flex-col gap-3.5 text-xs">
+        <div class="p-3 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)] leading-relaxed text-[var(--text-secondary)]" x-text="helperInstallState.reason"></div>
+
+        <div x-show="helperInstallState.connected" class="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 dark:text-emerald-300 font-semibold flex items-center gap-2">
+          <span>✅ 本机算力助手已成功上线！正在自动刷新环境状态...</span>
+        </div>
+
+        <div x-show="!helperInstallState.connected" class="flex flex-col gap-3">
+          <button
+            type="button"
+            @click="downloadHelperInstaller()"
+            class="seal-btn w-full py-3 px-4 rounded-xl text-sm font-bold shadow-sm flex items-center justify-center gap-2"
+          >
+            <span>⬇️ 下载 Mac 一键安装包（自动装齐 Python / FFmpeg / Whisper）</span>
+          </button>
+
+          <div class="p-3.5 rounded-xl bg-[var(--bg-muted)]/70 border border-[var(--border-subtle)] flex flex-col gap-2 leading-relaxed">
+            <div class="font-semibold text-[var(--text-primary)]">三步完成安装（零代码、装完永久开机自启）：</div>
+            <div>1. 点击上方按钮下载，并在浏览器下载栏打开 <span class="font-semibold">安装本机算力助手.zip</span>；</div>
+            <div>2. 打开解压后的文件夹，双击里面的 <span class="font-semibold">双击一键安装本机助手.command</span>；</div>
+            <div class="opacity-80">3. 如首次遇到 macOS 安全提示：点「完成」→ 打开「系统设置 → 隐私与安全性」→ 底部点「仍要打开」即可继续。</div>
+          </div>
+
+          <div class="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/50 flex items-center justify-between gap-2">
+            <span class="opacity-80">⏳ 本窗口正在自动监听本机助手，安装完成后会自动变绿生效...</span>
+            <button
+              type="button"
+              @click="checkHelperInsideInstallModal(true)"
+              :disabled="helperInstallState.checking"
+              class="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[11px] font-medium shrink-0 disabled:opacity-50"
+              x-text="helperInstallState.checking ? '检测中...' : '🔄 立即检测'"
+            ></button>
+          </div>
+
+          <details class="p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/40">
+            <summary class="cursor-pointer font-medium opacity-80 select-none">懂终端？点此复制一行极速安装命令（可跳过 macOS 安全弹窗）</summary>
+            <div class="mt-2 flex items-center gap-2">
+              <code class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/10 dark:bg-black/30 font-mono-tech text-[11px] break-all select-all cursor-text" x-text="getHelperOneLineInstallCmd()"></code>
+              <button type="button" @click="copyHelperOneLineCmd()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[11px] shrink-0" x-text="helperInstallState.copied ? '✅ 已复制' : '📋 复制命令'">
+                📋 复制命令
+              </button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+        <button type="button" @click="closeHelperInstallModal()" class="px-4 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] text-xs font-medium">
+          关闭
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Global Cancel Jobs Confirmation Dialog -->
+  <dialog id="jobCancelDialog" x-ref="jobCancelDialog" closedby="any" @close="jobCancelDialogState.busy = false" aria-labelledby="jobCancelDialogTitle">
+    <div class="ink-panel w-[min(94vw,460px)] rounded-2xl overflow-hidden shadow-2xl flex flex-col border border-[var(--border-strong)]">
+      <div class="px-5 py-3.5 bg-[var(--bg-muted)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-base">⚠️</span>
+          <h2 id="jobCancelDialogTitle" class="font-serif-cn text-base font-bold truncate">确认全局终止当前任务？</h2>
+        </div>
+        <button type="button" @click="closeJobCancelDialog()" class="w-8 h-8 rounded-xl bg-[var(--bg-elevated)] text-sm shrink-0">✕</button>
+      </div>
+
+      <div class="p-5 flex flex-col gap-3 text-xs leading-relaxed">
+        <div class="p-3 rounded-xl bg-[var(--bg-muted)]/60 border border-[var(--border-subtle)] flex flex-col gap-1">
+          <div class="font-semibold text-[var(--text-primary)] truncate" x-text="jobCancelDialogState.title"></div>
+          <div class="text-[11px] opacity-75 flex flex-wrap gap-x-3 gap-y-0.5">
+            <span x-show="jobCancelDialogState.pendingCount > 0">待处理剩余：<strong x-text="jobCancelDialogState.pendingCount"></strong> 条</span>
+            <span x-show="jobCancelDialogState.queuedJobsCount > 0">排队中任务：<strong x-text="jobCancelDialogState.queuedJobsCount"></strong> 个</span>
+            <span x-show="jobCancelDialogState.createdCount > 0">本次新入库：<strong class="text-[var(--accent-seal)]" x-text="jobCancelDialogState.createdCount"></strong> 条</span>
+          </div>
+        </div>
+
+        <p class="opacity-85">
+          终止后将立即停止尚未处理的剩余素材，并清空后续排队任务。
+        </p>
+        <p x-show="jobCancelDialogState.canRollback" class="text-[11px] px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300">
+          可选择是否同时撤回「本次任务期间新建入库的 <strong x-text="jobCancelDialogState.createdCount"></strong> 条素材登记」（仅移除系统入库登记与缩略图缓存，绝不会删除原始硬盘文件或历史已有素材）。
+        </p>
+      </div>
+
+      <div class="px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--bg-muted)]/35 flex flex-wrap items-center justify-end gap-2">
+        <button
+          type="button"
+          @click="closeJobCancelDialog()"
+          :disabled="jobCancelDialogState.busy"
+          class="px-3.5 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-xs font-medium disabled:opacity-50"
+        >继续执行</button>
+        <button
+          type="button"
+          @click="confirmGlobalCancelJobs(false)"
+          :disabled="jobCancelDialogState.busy"
+          class="px-3.5 py-2 rounded-xl border border-red-500/40 bg-red-500/10 text-red-600 dark:text-red-400 hover:bg-red-500/20 text-xs font-semibold disabled:opacity-50"
+          x-text="jobCancelDialogState.canRollback ? '否 · 仅终止，保留已入库' : '确认终止全部任务'"
+        >确认终止全部任务</button>
+        <button
+          type="button"
+          x-show="jobCancelDialogState.canRollback"
+          @click="confirmGlobalCancelJobs(true)"
+          :disabled="jobCancelDialogState.busy"
+          class="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
+        >是 · 终止并撤回本次已入库 (<span x-text="jobCancelDialogState.createdCount"></span> 条)</button>
       </div>
     </div>
   </dialog>

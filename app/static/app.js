@@ -57,6 +57,7 @@ function mediaVaultApp() {
     fcpDupAlert: { filename: "", library: "", event: "", keywords: [] },
     clientEnv: { online: false, source: "", os_name: "", arch: "", ffmpeg: false, ffprobe: false, asr_engine: "none", install_commands: {} },
     clientInstallState: { running: false, message: "", timer: null },
+    helperInstallState: { open: false, downloaded: false, polling: false, connected: false, checking: false, copied: false, timer: null, reason: "" },
 
     showDirTree: true,
     dirTree: [],
@@ -151,6 +152,10 @@ function mediaVaultApp() {
     currentJob: null,
     browserJobRunning: false,
     macJobQueue: [],
+    jobCancelRequested: false,
+    jobRollbackOnCancel: false,
+    jobAbortController: null,
+    jobCancelDialogState: { title: "", createdCount: 0, pendingCount: 0, queuedJobsCount: 0, canRollback: false, busy: false },
     activeJobSource: "server",
     jobHistory: [],
     showJobDock: false,
@@ -433,10 +438,10 @@ function mediaVaultApp() {
     },
 
     async copyWechatId(wxId, label) {
-      try {
-        await navigator.clipboard.writeText(wxId);
+      const ok = await this.copyTextToClipboard(wxId);
+      if (ok) {
         this.showToast(`已复制 ${label} 微信号：${wxId}`);
-      } catch (_) {
+      } else {
         this.showToast(`${label} 微信号：${wxId}`);
       }
     },
@@ -733,7 +738,7 @@ function mediaVaultApp() {
     },
 
     shouldUseMacCompute() {
-      return Boolean(!this.clientConfig.is_mac_server && this.clientEnv.online && this.clientEnv.ffmpeg);
+      return Boolean(!this.clientConfig.is_mac_server && this.clientEnv.online && this.clientEnv.ffmpeg && this.clientEnv.ffprobe);
     },
 
     async retryAiForAssets(assetIds = null, force = false) {
@@ -1542,7 +1547,7 @@ function mediaVaultApp() {
               if (target.source === "helper") this.macHelper.online = true;
               if (notify) {
                 const asrTxt = data.asr_engine && data.asr_engine !== "none" ? `语音引擎: ${data.asr_engine}` : "未安装本地 Whisper";
-                const okMsg = `环境检测完成（FFmpeg: ${data.ffmpeg ? "就绪" : "缺失"} · ${asrTxt}）`;
+                const okMsg = `环境检测完成（FFmpeg: ${data.ffmpeg ? "就绪" : "缺失"} · FFprobe: ${data.ffprobe ? "就绪" : "缺失"} · ${asrTxt}）`;
                 this.envCheckBanner = { type: "success", message: okMsg };
                 this.showToast(okMsg);
               }
@@ -1573,21 +1578,164 @@ function mediaVaultApp() {
       }
     },
 
+    async copyTextToClipboard(text) {
+      const value = String(text || "");
+      if (!value) return false;
+      if (navigator.clipboard && window.isSecureContext) {
+        try {
+          await navigator.clipboard.writeText(value);
+          return true;
+        } catch (_) {}
+      }
+      try {
+        const openDialogs = document.querySelectorAll("dialog[open]");
+        const host = openDialogs.length ? openDialogs[openDialogs.length - 1] : document.body;
+        const ta = document.createElement("textarea");
+        ta.value = value;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "0";
+        ta.style.left = "0";
+        ta.style.opacity = "0";
+        ta.style.pointerEvents = "none";
+        host.appendChild(ta);
+        ta.focus({ preventScroll: true });
+        ta.select();
+        ta.setSelectionRange(0, value.length);
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return Boolean(ok);
+      } catch (_) {
+        return false;
+      }
+    },
+
+    getHelperOneLineInstallCmd() {
+      return `curl -fsSL ${window.location.origin}/api/helper/install.sh | bash`;
+    },
+
+    async copyHelperOneLineCmd() {
+      const cmd = this.getHelperOneLineInstallCmd();
+      const ok = await this.copyTextToClipboard(cmd);
+      if (ok) {
+        this.helperInstallState.copied = true;
+        setTimeout(() => {
+          this.helperInstallState.copied = false;
+        }, 2000);
+        this.showToast("已复制一键安装命令到剪贴板，打开「终端」粘贴回车即可自动安装");
+      } else {
+        this.showToast("浏览器限制自动复制，请点击左侧灰框全选后按 ⌘C 复制", "error");
+      }
+    },
+
+    downloadHelperInstaller() {
+      const link = document.createElement("a");
+      link.href = `/api/helper/installer.zip?_t=${Date.now()}`;
+      link.download = "安装本机算力助手.zip";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => link.remove(), 400);
+      this.helperInstallState.downloaded = true;
+      this.showToast("已开始下载一键安装包，请解压后双击里面的安装文件");
+    },
+
+    async checkHelperInsideInstallModal(notify = false) {
+      this.helperInstallState.checking = true;
+      try {
+        const alive = await this.checkMacHelper(false);
+        if (alive) {
+          this.helperInstallState.connected = true;
+          this.helperInstallState.polling = false;
+          if (this.helperInstallState.timer) {
+            clearInterval(this.helperInstallState.timer);
+            this.helperInstallState.timer = null;
+          }
+          await this.checkClientEnv(false);
+          if (this.$refs.settingsDialog?.open) {
+            await this.fetchCacheStats();
+          }
+          this.showToast("本机算力助手已上线就绪！");
+          setTimeout(() => {
+            if (this.$refs.helperInstallDialog?.open && this.helperInstallState.connected) {
+              this.closeHelperInstallModal();
+            }
+          }, 1500);
+          return true;
+        }
+        if (notify) {
+          this.showToast("暂未检测到本机助手，请确认已完成安装包运行", "error");
+        }
+        return false;
+      } finally {
+        this.helperInstallState.checking = false;
+      }
+    },
+
+    openHelperInstallModal(reason = "") {
+      if (this.helperInstallState.timer) {
+        clearInterval(this.helperInstallState.timer);
+        this.helperInstallState.timer = null;
+      }
+      this.helperInstallState = {
+        open: true,
+        downloaded: false,
+        polling: true,
+        connected: false,
+        checking: false,
+        copied: false,
+        timer: null,
+        reason: reason || "这台 MacBook 尚未连接本机算力助手。只需点击下方下载并运行一次，以后就能直接调用本机 FFmpeg 转码、Whisper 语音转写，以及导入 Final Cut Pro。",
+      };
+      const dlg = this.$refs.helperInstallDialog;
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+      }
+      this.helperInstallState.timer = setInterval(() => {
+        if (!this.$refs.helperInstallDialog?.open) {
+          this.closeHelperInstallModal();
+          return;
+        }
+        this.checkHelperInsideInstallModal(false);
+      }, 2000);
+    },
+
+    closeHelperInstallModal() {
+      if (this.helperInstallState.timer) {
+        clearInterval(this.helperInstallState.timer);
+        this.helperInstallState.timer = null;
+      }
+      this.helperInstallState.open = false;
+      this.helperInstallState.polling = false;
+      const dlg = this.$refs.helperInstallDialog;
+      if (dlg && dlg.open) {
+        dlg.close();
+      }
+    },
+
     async copyInstallCmd() {
+      if (!this.clientEnv.online && !this.clientConfig.is_mac_server) {
+        await this.copyHelperOneLineCmd();
+        return;
+      }
       const isWin = /win/i.test(this.clientEnv.os_name || navigator.platform || "");
       const cmds = this.clientEnv.install_commands || {};
       const text = isWin
         ? (cmds.windows || "winget install -e --id Gyan.FFmpeg; pip install faster-whisper")
-        : (cmds.mac || "brew install ffmpeg && .venv/bin/pip install mlx-whisper faster-whisper");
-      try {
-        await navigator.clipboard.writeText(text);
+        : (cmds.mac || this.getHelperOneLineInstallCmd());
+      const ok = await this.copyTextToClipboard(text);
+      if (ok) {
         this.showToast("已复制一键安装命令到剪贴板");
-      } catch (_) {
-        this.showToast(text);
+      } else {
+        this.showToast("浏览器限制自动复制，请手动复制该命令", "error");
       }
     },
 
     async triggerClientInstall() {
+      if (!this.clientEnv.online && !this.clientConfig.is_mac_server) {
+        this.openHelperInstallModal("当前页面未检测到本机助手，请先在这台 Mac 上完成本机算力助手安装，即可启用 FFmpeg 转码与本地 Whisper 语音转写。");
+        return;
+      }
       const useHelper = this.clientEnv.source === "helper";
       const postUrl = useHelper ? `${this.clientConfig.mac_helper_url}/env/install` : "/api/system/env-install";
       const statusUrl = useHelper ? `${this.clientConfig.mac_helper_url}/env/install-status` : "/api/system/env-install-status";
@@ -1687,7 +1835,11 @@ function mediaVaultApp() {
 
       const useMacCompute = this.shouldUseMacCompute();
       if (!useMacCompute && !this.clientConfig.has_processing_libs) {
-        this.showToast("当前 NAS 容器为纯轻量展示端，请先启动 Mac 本机助手后重试", "error");
+        if (this.clientEnv.online && (!this.clientEnv.ffmpeg || !this.clientEnv.ffprobe)) {
+          this.showToast("本机助手已连接，但当前 Mac 缺少 FFmpeg 或 FFprobe 组件，请先点击上方「⚡ 一键补装缺失依赖」", "error");
+        } else {
+          this.showToast("当前 NAS 容器为纯轻量展示端，请先启动 Mac 本机助手后重试", "error");
+        }
         return;
       }
 
@@ -1749,12 +1901,13 @@ function mediaVaultApp() {
       this.jobHistory = [entry, ...this.jobHistory.filter((h) => h.job_id !== entry.job_id)].slice(0, 10);
     },
 
-    async _runMacProcessOneAndIngest(processBody, helperBase) {
+    async _runMacProcessOneAndIngest(processBody, helperBase, signal = null) {
       const procResp = await fetch(`${helperBase}/compute/process-one`, {
         method: "POST",
         mode: "cors",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(processBody),
+        signal,
       });
       const procData = await procResp.json().catch(() => ({}));
       if (!procResp.ok || !procData.ok) {
@@ -1765,14 +1918,14 @@ function mediaVaultApp() {
       fd.append("meta_json", JSON.stringify(procData.meta));
 
       for (const t of procData.thumbs || []) {
-        const tResp = await fetch(`${helperBase}/compute/artifact/${t.artifact_id}?cleanup=1`, { mode: "cors" });
+        const tResp = await fetch(`${helperBase}/compute/artifact/${t.artifact_id}?cleanup=1`, { mode: "cors", signal });
         if (tResp.ok) {
           const blob = await tResp.blob();
           fd.append("thumbs", blob, t.name);
         }
       }
       if (procData.proxy && procData.proxy.artifact_id) {
-        const pResp = await fetch(`${helperBase}/compute/artifact/${procData.proxy.artifact_id}?cleanup=1`, { mode: "cors" });
+        const pResp = await fetch(`${helperBase}/compute/artifact/${procData.proxy.artifact_id}?cleanup=1`, { mode: "cors", signal });
         if (pResp.ok) {
           const pBlob = await pResp.blob();
           fd.append("proxy", pBlob, procData.proxy.name);
@@ -1790,14 +1943,185 @@ function mediaVaultApp() {
       return { procData, ingData };
     },
 
+    _formatQueuedJobTitle(fnName, args) {
+      if (fnName === "runBrowserMacImport") {
+        const cnt = Array.isArray(args?.[0]) ? args[0].length : 0;
+        return `排队：Mac 扫描与入库${cnt ? ` (${cnt} 项)` : ""}`;
+      }
+      if (fnName === "runBrowserMacAsr") return "排队：Mac 本地语音转写";
+      if (fnName === "runBrowserMacProxy") return "排队：Mac 生成 720p 代理";
+      if (fnName === "runBrowserMacRebuildThumbs") return "排队：Mac 重建缩略图";
+      return "排队：Mac 后台任务";
+    },
+
     _enqueueMacJob(fnName, args) {
-      this.macJobQueue.push({ fnName, args });
+      const qid = "q_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6);
+      const title = this._formatQueuedJobTitle(fnName, args);
+      this.macJobQueue.push({ id: qid, fnName, args, title });
       if (fnName === "runBrowserMacImport") {
         this.importForm.selectedPaths = [];
         this.importForm.manualPathsText = "";
         try { this.$refs.importDialog.close(); } catch (_) {}
       }
       this.showToast(`已加入队列：前面还有 ${this.macJobQueue.length} 个任务，当前任务完成后自动开始`);
+    },
+
+    removeQueuedMacJob(id) {
+      const idx = this.macJobQueue.findIndex((q) => q.id === id);
+      if (idx === -1) return;
+      const removed = this.macJobQueue.splice(idx, 1)[0];
+      this.showToast(`已移除排队任务：${removed?.title || "后台任务"}`);
+    },
+
+    removePendingJobItem(key) {
+      if (!this.currentJob || !Array.isArray(this.currentJob.pending_items)) return;
+      const idx = this.currentJob.pending_items.findIndex((it) => it.key === key);
+      if (idx === -1) return;
+      const [removed] = this.currentJob.pending_items.splice(idx, 1);
+      const completed = Number(this.currentJob.completed || 0);
+      this.currentJob.total = Math.max(completed, Number(this.currentJob.total || 0) - 1);
+      if (!Array.isArray(this.currentJob.recent_logs)) {
+        this.currentJob.recent_logs = [];
+      }
+      this.currentJob.recent_logs.unshift({
+        file: removed?.label || "待处理素材",
+        stage: "skipped",
+        label: "已从队列移除",
+      });
+      this.currentJob.recent_logs = this.currentJob.recent_logs.slice(0, 50);
+      this.showToast(`已移除待处理素材：${removed?.label || ""}`);
+    },
+
+    hasActiveOrQueuedJobs() {
+      const active = Boolean(this.currentJob && (this.currentJob.status === "running" || this.currentJob.status === "queued"));
+      return active || (Array.isArray(this.macJobQueue) && this.macJobQueue.length > 0);
+    },
+
+    openJobCancelDialog() {
+      const job = this.currentJob;
+      const createdIds = Array.isArray(job?.created_asset_ids) ? job.created_asset_ids : [];
+      const pendingItems = Array.isArray(job?.pending_items) ? job.pending_items : [];
+      this.jobCancelDialogState = {
+        title: job?.title || "当前任务队列",
+        createdCount: createdIds.length,
+        pendingCount: pendingItems.length,
+        queuedJobsCount: Array.isArray(this.macJobQueue) ? this.macJobQueue.length : 0,
+        canRollback: Boolean(job?.can_rollback && createdIds.length > 0),
+        busy: false,
+      };
+      const dlg = this.$refs.jobCancelDialog;
+      if (dlg && !dlg.open) dlg.showModal();
+    },
+
+    closeJobCancelDialog() {
+      const dlg = this.$refs.jobCancelDialog;
+      if (dlg && dlg.open) dlg.close();
+    },
+
+    async confirmGlobalCancelJobs(rollbackImported = false) {
+      if (this.jobCancelDialogState.busy) return;
+      this.jobCancelDialogState.busy = true;
+      this.macJobQueue = [];
+      this.jobCancelRequested = true;
+      this.jobRollbackOnCancel = Boolean(rollbackImported);
+
+      try {
+        if (this.browserJobRunning) {
+          if (this.currentJob) {
+            this.currentJob.pending_items = [];
+            this.currentJob.current_stage_label = "正在终止并清理队列...";
+          }
+          try {
+            this.jobAbortController?.abort();
+          } catch (_) {}
+          this.closeJobCancelDialog();
+          this.showToast("正在终止全部任务...");
+          return;
+        }
+        const resp = await fetch("/api/jobs/cancel", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rollback_imported: Boolean(rollbackImported) }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        this.closeJobCancelDialog();
+        if (this.jobPollTimer) {
+          clearInterval(this.jobPollTimer);
+          this.jobPollTimer = null;
+        }
+        await this.pollJobOnce();
+        this.currentJob = null;
+        this.macJobQueue = [];
+        this.showJobDock = false;
+        this.dismissedJobId = "";
+        try { localStorage.removeItem("qs_dismissed_job_id"); } catch (_) {}
+        await Promise.all([this.loadBootstrap(), this.reloadData({ silent: true }), this.fetchAiStatus()]);
+        if (rollbackImported && Number(data.removed_count || 0) > 0) {
+          this.showToast(`已终止任务并撤回本次新入库的 ${data.removed_count} 条素材`);
+        } else {
+          this.showToast("已终止全部任务并清空队列");
+        }
+      } catch (_) {
+        this.showToast("终止任务请求发送失败，请重试", "error");
+      } finally {
+        this.jobCancelDialogState.busy = false;
+      }
+    },
+
+    _initMacJobExecution() {
+      this.jobCancelRequested = false;
+      this.jobRollbackOnCancel = false;
+      this.jobAbortController = new AbortController();
+      return this.jobAbortController.signal;
+    },
+
+    async _finalizeCancelledMacJob() {
+      if (!this.currentJob) return;
+      this.currentJob.pending_items = [];
+      this.currentJob.status = "cancelled";
+      this.currentJob.current_stage = "cancelled";
+      const createdIds = Array.isArray(this.currentJob.created_asset_ids) ? this.currentJob.created_asset_ids : [];
+      let removedCount = 0;
+      let toastMsg = "已由用户终止全部任务";
+      if (this.jobRollbackOnCancel && this.currentJob.can_rollback && createdIds.length > 0) {
+        try {
+          const resp = await fetch("/api/jobs/rollback-imported", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ asset_ids: createdIds }),
+          });
+          const data = await resp.json().catch(() => ({}));
+          removedCount = Number(data.removed_count || 0);
+        } catch (_) {}
+        toastMsg = `已终止任务并撤回本次新入库的 ${removedCount} 条素材`;
+      } else {
+        const kept = Number(this.currentJob.processed || 0);
+        toastMsg = kept > 0
+          ? `已终止任务（保留本次已入库的 ${kept} 条）`
+          : "已由用户终止全部任务";
+      }
+      this.currentJob.current_stage_label = toastMsg;
+      this.currentJob.finished_at = new Date().toISOString();
+      this._archiveBrowserJob();
+      this.currentJob = null;
+      this.macJobQueue = [];
+      this.showJobDock = false;
+      this.dismissedJobId = "";
+      try { localStorage.removeItem("qs_dismissed_job_id"); } catch (_) {}
+      this.showToast(toastMsg);
+      await Promise.all([this.loadBootstrap(), this.reloadData({ silent: true }), this.fetchAiStatus()]);
+    },
+
+    _finishMacJobCleanup() {
+      this.browserJobRunning = false;
+      this.jobAbortController = null;
+      if (this.jobCancelRequested) {
+        this.macJobQueue = [];
+        this.jobCancelRequested = false;
+        this.jobRollbackOnCancel = false;
+      } else {
+        this._drainMacJobQueue();
+      }
     },
 
     _drainMacJobQueue() {
@@ -1820,6 +2144,7 @@ function mediaVaultApp() {
         clearInterval(this.jobPollTimer);
         this.jobPollTimer = null;
       }
+      const abortSignal = this._initMacJobExecution();
       this.browserJobRunning = true;
       this.activeJobSource = "server";
       this.importForm.selectedPaths = [];
@@ -1843,6 +2168,9 @@ function mediaVaultApp() {
         current_file: "",
         current_stage: "discovering",
         current_stage_label: "正在同步规则并扫描本地目录...",
+        pending_items: [],
+        created_asset_ids: [],
+        can_rollback: true,
         recent_logs: [],
         started_at: new Date().toISOString(),
         finished_at: "",
@@ -1850,7 +2178,7 @@ function mediaVaultApp() {
       };
 
       try {
-        const cfgResp = await fetch("/api/worker/config");
+        const cfgResp = await fetch("/api/worker/config", { signal: abortSignal });
         if (!cfgResp.ok) throw new Error("读取本地配置失败");
         const cfgData = await cfgResp.json();
         const cat = (cfgData.categories || []).find((c) => Number(c.id) === Number(payload.category_id));
@@ -1866,6 +2194,7 @@ function mediaVaultApp() {
             config: cfgData.config,
             subfolder: payload.subfolder || "",
           }),
+          signal: abortSignal,
         });
         const discData = await discResp.json().catch(() => ({}));
         if (!discResp.ok || !discData.ok) {
@@ -1875,6 +2204,11 @@ function mediaVaultApp() {
         const items = discData.items || [];
         const skippedNonMedia = Number(discData.skipped_non_media || 0);
         this.currentJob.total = items.length;
+        this.currentJob.pending_items = items.map((it, i) => ({
+          key: `imp_${it.path || it.filename}_${i}`,
+          label: it.filename || it.path || `第 ${i + 1} 项`,
+          _item: it,
+        }));
         if (skippedNonMedia > 0) {
           this.currentJob.recent_logs.unshift({
             file: `已自动过滤 ${skippedNonMedia} 个非媒体文件（PDF/文档等）`,
@@ -1892,8 +2226,11 @@ function mediaVaultApp() {
           return;
         }
 
-        for (let idx = 0; idx < items.length; idx++) {
-          const item = items[idx];
+        let stepIdx = 0;
+        while (this.currentJob.pending_items.length > 0) {
+          if (this.jobCancelRequested) break;
+          const entry = this.currentJob.pending_items.shift();
+          const item = entry._item;
           this.currentJob.current_file = item.filename;
           this.currentJob.current_stage = "processing";
           this.currentJob.current_stage_label =
@@ -1912,17 +2249,25 @@ function mediaVaultApp() {
                 enable_ai: payload.enable_ai,
                 force: false,
               },
-              helperBase
+              helperBase,
+              abortSignal
             );
 
             this.currentJob.completed += 1;
             this.currentJob.processed += 1;
+            const createdCid = Number(ingData.asset_id || ingData.item?.id || 0);
+            if (ingData.is_new && createdCid > 0 && !this.currentJob.created_asset_ids.includes(createdCid)) {
+              this.currentJob.created_asset_ids.push(createdCid);
+            }
             const lbl = ingData.ai_tagged
               ? "AI识图完成"
               : (procData.meta?.voice_verdict === "negative" ? "口播判废" : "已入库");
             this.currentJob.recent_logs.unshift({ file: item.filename, stage: "done", label: lbl });
             this.currentJob.recent_logs = this.currentJob.recent_logs.slice(0, 50);
           } catch (err) {
+            if (err?.name === "AbortError" || this.jobCancelRequested) {
+              break;
+            }
             this.currentJob.completed += 1;
             this.currentJob.errors += 1;
             const errMsg = String(err?.message || err || "处理失败").slice(0, 60);
@@ -1930,9 +2275,15 @@ function mediaVaultApp() {
             this.currentJob.recent_logs = this.currentJob.recent_logs.slice(0, 50);
           }
 
-          if ((idx + 1) % 6 === 0 || idx === items.length - 1) {
+          stepIdx += 1;
+          if (!this.jobCancelRequested && (stepIdx % 6 === 0 || this.currentJob.pending_items.length === 0)) {
             await Promise.all([this.loadBootstrap(), this.reloadData({ silent: true }), this.fetchAiStatus()]);
           }
+        }
+
+        if (this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
         }
 
         this.currentJob.status = "completed";
@@ -1943,6 +2294,10 @@ function mediaVaultApp() {
         this._archiveBrowserJob();
         this.showToast(`导入完成：成功 ${this.currentJob.processed} 个，失败 ${this.currentJob.errors} 个`);
       } catch (err) {
+        if (err?.name === "AbortError" || this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
+        }
         const msg = String(err?.message || err || "Mac 本机算力导入异常");
         this.currentJob.status = "failed";
         this.currentJob.current_stage = "failed";
@@ -1952,8 +2307,7 @@ function mediaVaultApp() {
         this._archiveBrowserJob();
         this.showToast(msg, "error");
       } finally {
-        this.browserJobRunning = false;
-        this._drainMacJobQueue();
+        this._finishMacJobCleanup();
       }
     },
 
@@ -1965,6 +2319,7 @@ function mediaVaultApp() {
         clearInterval(this.jobPollTimer);
         this.jobPollTimer = null;
       }
+      const abortSignal = this._initMacJobExecution();
       this.browserJobRunning = true;
       this.dismissedJobId = "";
       try { localStorage.removeItem("qs_dismissed_job_id"); } catch (_) {}
@@ -1986,6 +2341,9 @@ function mediaVaultApp() {
         current_file: "",
         current_stage: "asr",
         current_stage_label: "正在获取待转写视频列表...",
+        pending_items: [],
+        created_asset_ids: [],
+        can_rollback: false,
         recent_logs: [],
         started_at: new Date().toISOString(),
         finished_at: "",
@@ -1997,6 +2355,7 @@ function mediaVaultApp() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ asset_ids: assetIds, force }),
+          signal: abortSignal,
         });
         const candData = await candResp.json().catch(() => ({}));
         if (!candResp.ok || !candData.ok) {
@@ -2004,9 +2363,16 @@ function mediaVaultApp() {
         }
         const items = candData.items || [];
         this.currentJob.total = items.length;
+        this.currentJob.pending_items = items.map((it, i) => ({
+          key: `asr_${it.id || i}_${i}`,
+          label: it.filename || it.source_path || `第 ${i + 1} 项`,
+          _item: it,
+        }));
 
-        for (let idx = 0; idx < items.length; idx++) {
-          const asset = items[idx];
+        while (this.currentJob.pending_items.length > 0) {
+          if (this.jobCancelRequested) break;
+          const entry = this.currentJob.pending_items.shift();
+          const asset = entry._item;
           this.currentJob.current_file = asset.filename;
           this.currentJob.current_stage_label = "Mac mlx-whisper 正在提取首尾音轨并转写...";
           if (inModal) {
@@ -2019,6 +2385,7 @@ function mediaVaultApp() {
               mode: "cors",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ asset, asr: candData.asr || {} }),
+              signal: abortSignal,
             });
             const asrData = await asrResp.json().catch(() => ({}));
             if (asrData.skipped) {
@@ -2051,10 +2418,18 @@ function mediaVaultApp() {
               : (res.voice_note || res.voice_tail ? `Mac ${res.engine || "mlx"} 转写完成` : "静音/完成分析");
             this.currentJob.recent_logs.unshift({ file: asset.filename, stage: "done", label: lbl });
           } catch (err) {
+            if (err?.name === "AbortError" || this.jobCancelRequested) {
+              break;
+            }
             this.currentJob.completed += 1;
             this.currentJob.errors += 1;
             this.currentJob.recent_logs.unshift({ file: asset.filename, stage: "error", label: String(err?.message || err).slice(0, 48) });
           }
+        }
+
+        if (this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
         }
 
         this.currentJob.status = "completed";
@@ -2078,6 +2453,10 @@ function mediaVaultApp() {
           this.showToast("Mac 本机语音转写已完成");
         }
       } catch (err) {
+        if (err?.name === "AbortError" || this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
+        }
         const msg = String(err?.message || err || "语音转写异常");
         this.currentJob.status = "failed";
         this.currentJob.error_message = msg;
@@ -2092,8 +2471,7 @@ function mediaVaultApp() {
         }
       } finally {
         this.modalAsrRunning = false;
-        this.browserJobRunning = false;
-        this._drainMacJobQueue();
+        this._finishMacJobCleanup();
       }
     },
 
@@ -2140,7 +2518,17 @@ function mediaVaultApp() {
           this.jobHistory = data.history;
         }
         const job = data.job;
-        if (!job) return;
+        if (!job) {
+          if (this.currentJob && !String(this.currentJob.job_id || "").startsWith("mac_")) {
+            this.currentJob = null;
+            this.showJobDock = false;
+          }
+          if (this.jobPollTimer) {
+            clearInterval(this.jobPollTimer);
+            this.jobPollTimer = null;
+          }
+          return;
+        }
 
         const isRunning = job.status === "running" || job.status === "queued";
         this.currentJob = job;
@@ -2584,6 +2972,7 @@ function mediaVaultApp() {
       if (this.browserJobRunning) {
         return this._enqueueMacJob("runBrowserMacProxy", Array.from(arguments));
       }
+      const abortSignal = this._initMacJobExecution();
       this.browserJobRunning = true;
       if (inModal) {
         this.modalProxyRunning = true;
@@ -2612,6 +3001,9 @@ function mediaVaultApp() {
         current_file: "",
         current_stage: "preparing",
         current_stage_label: "正在拉取待转码视频清单...",
+        pending_items: [],
+        created_asset_ids: [],
+        can_rollback: false,
         recent_logs: [],
         started_at: new Date().toISOString(),
         finished_at: "",
@@ -2623,6 +3015,7 @@ function mediaVaultApp() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ asset_ids: assetIds, force }),
+          signal: abortSignal,
         });
         const candData = await candResp.json().catch(() => ({}));
         if (!candResp.ok || !candData.ok) {
@@ -2630,6 +3023,11 @@ function mediaVaultApp() {
         }
         const items = candData.items || [];
         this.currentJob.total = items.length;
+        this.currentJob.pending_items = items.map((it, i) => ({
+          key: `proxy_${it.id || i}_${i}`,
+          label: it.filename || it.source_path || `第 ${i + 1} 项`,
+          _item: it,
+        }));
         if (!items.length) {
           this.currentJob.status = "completed";
           this.currentJob.current_stage = "completed";
@@ -2645,8 +3043,11 @@ function mediaVaultApp() {
           return;
         }
 
-        for (let idx = 0; idx < items.length; idx++) {
-          const item = items[idx];
+        let stepIdx = 0;
+        while (this.currentJob.pending_items.length > 0) {
+          if (this.jobCancelRequested) break;
+          const entry = this.currentJob.pending_items.shift();
+          const item = entry._item;
           this.currentJob.current_file = item.filename;
           this.currentJob.current_stage = "proxy";
           this.currentJob.current_stage_label = "Mac 本机正在硬解转码并修正 HDR 色彩至 Rec.709...";
@@ -2656,12 +3057,13 @@ function mediaVaultApp() {
               mode: "cors",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ asset: item, proxy_config: candData.proxy_config }),
+              signal: abortSignal,
             });
             const procData = await procResp.json().catch(() => ({}));
             if (!procResp.ok || !procData.ok || !procData.proxy?.artifact_id) {
               throw new Error(procData.error || "Mac 本机转码失败");
             }
-            const artResp = await fetch(`${helperBase}/compute/artifact/${procData.proxy.artifact_id}?cleanup=1`, { mode: "cors" });
+            const artResp = await fetch(`${helperBase}/compute/artifact/${procData.proxy.artifact_id}?cleanup=1`, { mode: "cors", signal: abortSignal });
             if (!artResp.ok) throw new Error("读取代理产物失败");
             const pBlob = await artResp.blob();
             const fd = new FormData();
@@ -2683,15 +3085,24 @@ function mediaVaultApp() {
             this.currentJob.processed += 1;
             this.currentJob.recent_logs.unshift({ file: item.filename, stage: "done", label: "720p 代理就绪" });
           } catch (err) {
+            if (err?.name === "AbortError" || this.jobCancelRequested) {
+              break;
+            }
             this.currentJob.completed += 1;
             this.currentJob.errors += 1;
             const errMsg = String(err?.message || err || "转码失败").slice(0, 60);
             this.currentJob.recent_logs.unshift({ file: item.filename, stage: "error", label: errMsg });
           }
           this.currentJob.recent_logs = this.currentJob.recent_logs.slice(0, 50);
-          if ((idx + 1) % 3 === 0 || idx === items.length - 1) {
+          stepIdx += 1;
+          if (!this.jobCancelRequested && (stepIdx % 3 === 0 || this.currentJob.pending_items.length === 0)) {
             await this.loadBootstrap();
           }
+        }
+
+        if (this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
         }
 
         this.currentJob.status = "completed";
@@ -2706,6 +3117,10 @@ function mediaVaultApp() {
         }
         this.showToast(doneMsg);
       } catch (err) {
+        if (err?.name === "AbortError" || this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
+        }
         const msg = String(err?.message || err || "代理生成异常");
         this.currentJob.status = "failed";
         this.currentJob.current_stage = "failed";
@@ -2720,8 +3135,7 @@ function mediaVaultApp() {
         this.showToast(msg, "error");
       } finally {
         this.modalProxyRunning = false;
-        this.browserJobRunning = false;
-        this._drainMacJobQueue();
+        this._finishMacJobCleanup();
       }
     },
 
@@ -3327,6 +3741,7 @@ function mediaVaultApp() {
       if (this.browserJobRunning) {
         return this._enqueueMacJob("runBrowserMacRebuildThumbs", Array.from(arguments));
       }
+      const abortSignal = this._initMacJobExecution();
       this.browserJobRunning = true;
       if (this.jobPollTimer) {
         clearInterval(this.jobPollTimer);
@@ -3350,6 +3765,9 @@ function mediaVaultApp() {
         current_file: "",
         current_stage: "preparing",
         current_stage_label: "正在拉取待重建缩略图清单...",
+        pending_items: [],
+        created_asset_ids: [],
+        can_rollback: false,
         recent_logs: [],
         started_at: new Date().toISOString(),
         finished_at: "",
@@ -3361,6 +3779,7 @@ function mediaVaultApp() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ asset_ids: assetIds }),
+          signal: abortSignal,
         });
         const candData = await candResp.json().catch(() => ({}));
         if (!candResp.ok || !candData.ok) {
@@ -3368,6 +3787,11 @@ function mediaVaultApp() {
         }
         const items = candData.items || [];
         this.currentJob.total = items.length;
+        this.currentJob.pending_items = items.map((it, i) => ({
+          key: `rethumb_${it.id || i}_${i}`,
+          label: it.filename || it.source_path || `第 ${i + 1} 项`,
+          _item: it,
+        }));
         if (!items.length) {
           this.currentJob.status = "completed";
           this.currentJob.current_stage = "completed";
@@ -3378,8 +3802,11 @@ function mediaVaultApp() {
           return;
         }
 
-        for (let idx = 0; idx < items.length; idx++) {
-          const item = items[idx];
+        let stepIdx = 0;
+        while (this.currentJob.pending_items.length > 0) {
+          if (this.jobCancelRequested) break;
+          const entry = this.currentJob.pending_items.shift();
+          const item = entry._item;
           this.currentJob.current_file = item.filename;
           this.currentJob.current_stage = "extracting";
           this.currentJob.current_stage_label = "Mac 本机正在按 Rec.709 重新抽帧并生成缩略图...";
@@ -3390,6 +3817,7 @@ function mediaVaultApp() {
               mode: "cors",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ asset: item }),
+              signal: abortSignal,
             });
             const procData = await procResp.json().catch(() => ({}));
             if (!procResp.ok || !procData.ok || !(procData.thumbs || []).length) {
@@ -3398,7 +3826,7 @@ function mediaVaultApp() {
 
             const fd = new FormData();
             for (const t of procData.thumbs) {
-              const artResp = await fetch(`${helperBase}/compute/artifact/${t.artifact_id}?cleanup=1`, { mode: "cors" });
+              const artResp = await fetch(`${helperBase}/compute/artifact/${t.artifact_id}?cleanup=1`, { mode: "cors", signal: abortSignal });
               if (artResp.ok) {
                 const blob = await artResp.blob();
                 fd.append("thumbs", blob, t.name);
@@ -3419,15 +3847,24 @@ function mediaVaultApp() {
             this.currentJob.processed += 1;
             this.currentJob.recent_logs.unshift({ file: item.filename, stage: "done", label: "缩略图已刷新" });
           } catch (err) {
+            if (err?.name === "AbortError" || this.jobCancelRequested) {
+              break;
+            }
             this.currentJob.completed += 1;
             this.currentJob.errors += 1;
             const errMsg = String(err?.message || err || "重建失败").slice(0, 60);
             this.currentJob.recent_logs.unshift({ file: item.filename, stage: "error", label: errMsg });
           }
           this.currentJob.recent_logs = this.currentJob.recent_logs.slice(0, 50);
-          if ((idx + 1) % 5 === 0 || idx === items.length - 1) {
+          stepIdx += 1;
+          if (!this.jobCancelRequested && (stepIdx % 5 === 0 || this.currentJob.pending_items.length === 0)) {
             await Promise.all([this.loadBootstrap(), this.fetchCacheStats()]);
           }
+        }
+
+        if (this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
         }
 
         this.currentJob.status = "completed";
@@ -3438,6 +3875,10 @@ function mediaVaultApp() {
         this.selectedIds = [];
         this.showToast(`缩略图重建完成：成功 ${this.currentJob.processed} 条（旧缓存已自动清理）`);
       } catch (err) {
+        if (err?.name === "AbortError" || this.jobCancelRequested) {
+          await this._finalizeCancelledMacJob();
+          return;
+        }
         const msg = String(err?.message || err || "重建缩略图异常");
         this.currentJob.status = "failed";
         this.currentJob.current_stage = "failed";
@@ -3447,8 +3888,7 @@ function mediaVaultApp() {
         this._archiveBrowserJob();
         this.showToast(msg, "error");
       } finally {
-        this.browserJobRunning = false;
-        this._drainMacJobQueue();
+        this._finishMacJobCleanup();
       }
     },
 
@@ -3536,16 +3976,19 @@ function mediaVaultApp() {
       document.body.appendChild(link);
       link.click();
       setTimeout(() => link.remove(), 400);
-      this.showToast("正在尝试唤醒「本机联动助手」，如尚未响应请重启应用程序");
-      [1400, 3000].forEach((delay, idx) => {
+      this.showToast("正在尝试唤醒本机助手...");
+      [1000, 2200].forEach((delay, idx) => {
         setTimeout(async () => {
           if (idx > 0 && this.macHelper.online) return;
-          const alive = await this.checkMacHelper(idx === 1);
+          const alive = await this.checkMacHelper(false);
           if (alive) {
             await this.checkClientEnv(false);
             if (this.$refs.settingsDialog?.open) {
               await this.fetchCacheStats();
             }
+            this.showToast("Mac 本机联动助手唤醒成功");
+          } else if (idx === 1) {
+            this.openHelperInstallModal("未检测到本机助手，可能是尚未在这台电脑上安装（只需安装一次，以后可自动唤醒）。");
           }
         }, delay);
       });

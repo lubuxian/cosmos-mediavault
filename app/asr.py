@@ -6,6 +6,7 @@ import math
 import os
 import platform
 import re
+import shutil
 import subprocess
 import urllib.request
 import uuid
@@ -54,6 +55,23 @@ def detect_asr_engine(preferred: str = "auto") -> str:
     return "none"
 
 
+def _resolve_ffmpeg_bin() -> str:
+    """Resolve absolute ffmpeg path across local helper bin, Homebrew, and PATH."""
+    cands = [
+        Path(__file__).resolve().parent.parent / "bin" / "ffmpeg",
+        Path.home() / ".cosmos-mediavault" / "bin" / "ffmpeg",
+        Path("/opt/homebrew/bin/ffmpeg"),
+        Path("/usr/local/bin/ffmpeg"),
+    ]
+    for p in cands:
+        try:
+            if p.is_file() and os.access(p, os.X_OK):
+                return str(p)
+        except OSError:
+            pass
+    return shutil.which("ffmpeg") or "ffmpeg"
+
+
 def extract_audio_window(
     video_path: Path,
     start_sec: float,
@@ -65,7 +83,7 @@ def extract_audio_window(
         return False
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     cmd = [
-        "ffmpeg",
+        _resolve_ffmpeg_bin(),
         "-hide_banner",
         "-loglevel",
         "error",

@@ -28,7 +28,33 @@ except ImportError:
     np = None  # type: ignore[assignment]
     HAS_CV2 = False
 
-HAS_PROCESSING_LIBS = bool(HAS_PIL and HAS_CV2 and shutil.which("ffmpeg"))
+def resolve_media_bin(tool: str) -> str:
+    """Resolve absolute executable path for ffmpeg/ffprobe across helper bin, Homebrew, and PATH."""
+    cands = [
+        Path(__file__).resolve().parent.parent / "bin" / tool,
+        Path.home() / ".cosmos-mediavault" / "bin" / tool,
+        Path("/opt/homebrew/bin") / tool,
+        Path("/usr/local/bin") / tool,
+    ]
+    for p in cands:
+        try:
+            if p.is_file() and os.access(p, os.X_OK):
+                return str(p)
+        except OSError:
+            pass
+    return shutil.which(tool) or tool
+
+
+def has_media_bin(tool: str) -> bool:
+    """Return True if tool resolves to an existing executable binary."""
+    resolved = resolve_media_bin(tool)
+    if resolved != tool:
+        return True
+    found = shutil.which(tool)
+    return bool(found and os.access(found, os.X_OK))
+
+
+HAS_PROCESSING_LIBS = bool(HAS_PIL and HAS_CV2 and has_media_bin("ffmpeg") and has_media_bin("ffprobe"))
 
 try:
     import pillow_heif
@@ -316,7 +342,7 @@ def compute_sample_timestamps(duration: float) -> list[float]:
 
 def run_ffprobe(video_path: Path) -> dict[str, Any]:
     cmd = [
-        "ffprobe",
+        resolve_media_bin("ffprobe"),
         "-v",
         "quiet",
         "-print_format",
@@ -392,7 +418,7 @@ def extract_frame_at(video_path: Path, timestamp: float, out_path: Path, is_hdr:
     if is_hdr:
         cmds.append(
             [
-                "ffmpeg", "-hide_banner", "-loglevel", "error",
+                resolve_media_bin("ffmpeg"), "-hide_banner", "-loglevel", "error",
                 "-ss", ts_str, "-i", str(video_path),
                 "-vf", "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuvj420p",
                 "-frames:v", "1", "-q:v", "2", "-y", str(out_path),
@@ -400,7 +426,7 @@ def extract_frame_at(video_path: Path, timestamp: float, out_path: Path, is_hdr:
         )
     cmds.append(
         [
-            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            resolve_media_bin("ffmpeg"), "-hide_banner", "-loglevel", "error",
             "-ss", ts_str, "-i", str(video_path),
             "-frames:v", "1", "-q:v", "2", "-y", str(out_path),
         ]
@@ -633,7 +659,7 @@ def _estimate_midpoint_shake(video_path: Path, duration: float, tmp_parent: Path
     with tempfile.TemporaryDirectory(prefix="mv_shake_", dir=str(tmp_parent)) as tmpdir:
         pattern = str(Path(tmpdir) / "f_%03d.jpg")
         cmd = [
-            "ffmpeg",
+            resolve_media_bin("ffmpeg"),
             "-hide_banner",
             "-loglevel",
             "error",
@@ -686,7 +712,7 @@ def _estimate_midpoint_shake(video_path: Path, duration: float, tmp_parent: Path
 def _is_hdr_bt2020(src_path: Path) -> bool:
     """Detect HLG / PQ / BT.2020 wide-gamut HDR video via ffprobe color metadata."""
     cmd = [
-        "ffprobe",
+        resolve_media_bin("ffprobe"),
         "-v",
         "error",
         "-select_streams",
@@ -748,7 +774,7 @@ def generate_proxy_video(src_path: Path, out_path: Path, proxy_cfg: dict[str, An
             if tmp_out.exists():
                 tmp_out.unlink(missing_ok=True)
             cmd = [
-                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                resolve_media_bin("ffmpeg"), "-hide_banner", "-loglevel", "error", "-y",
                 "-i", str(src_path),
                 "-vf", vf, "-r", str(fps),
                 *vcodec_args, *color_tags, *audio_args,
@@ -866,7 +892,9 @@ def _emit_progress(cb: ProgressCallback | None, payload: dict[str, Any]) -> None
     if cb:
         try:
             cb(payload)
-        except Exception:
+        except Exception as exc:
+            if type(exc).__name__ == "JobCancelledError":
+                raise
             pass
 
 
@@ -976,6 +1004,7 @@ def import_selected_paths(
                 except Exception:
                     thumbs_ok = False
 
+            is_newly_created = existing is None
             if unchanged and thumbs_ok and not int(existing["needs_processing"] or 0):
                 if int(existing["is_missing"]) == 1:
                     conn.execute("UPDATE media_assets SET is_missing = 0, updated_at = ? WHERE id = ?", (utc_now_iso(), existing["id"]))
@@ -1010,6 +1039,8 @@ def import_selected_paths(
                     )
                     stats["processed"] += 1
                 except Exception as exc:
+                    if type(exc).__name__ == "JobCancelledError":
+                        raise
                     stats["errors"] += 1
                     _emit_progress(
                         progress_cb,
@@ -1172,10 +1203,17 @@ def import_selected_paths(
 
             parts_lbl = [p for p in (asr_note_log, ai_note_log) if p]
             done_lbl = " · ".join(parts_lbl) if parts_lbl else "已完成入库"
-            _emit_progress(
-                progress_cb,
-                {"type": "item", "index": idx, "total": total, "file": fpath.name, "stage": "done", "stage_label": done_lbl},
-            )
+            item_ev: dict[str, Any] = {
+                "type": "item",
+                "index": idx,
+                "total": total,
+                "file": fpath.name,
+                "stage": "done",
+                "stage_label": done_lbl,
+            }
+            if is_newly_created and asset_row.get("id"):
+                item_ev["created_asset_id"] = int(asset_row["id"])
+            _emit_progress(progress_cb, item_ev)
 
         if batch_queue:
             _emit_progress(
@@ -1394,7 +1432,7 @@ def _prepare_ai_image(
     out_sheet = tmp_dir / f"{prefix}{uid}_sheet.jpg"
 
     # Prefer extracting 4-6 evenly distributed frames when FFmpeg + orig file are available (Mac / full host)
-    if orig_path and orig_path.exists() and shutil.which("ffmpeg"):
+    if orig_path and orig_path.exists() and has_media_bin("ffmpeg"):
         timestamps = compute_sample_timestamps(meta_dur)
         is_hdr = _is_hdr_bt2020(orig_path)
         with tempfile.TemporaryDirectory(prefix="mv_sheet_", dir=str(tmp_dir)) as frame_tmp:
