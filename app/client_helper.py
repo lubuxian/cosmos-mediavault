@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import argparse
+from array import array as pyarray
+import base64
 import copy
 import importlib.util
 import io
 import json
+import math
+import mimetypes
 import os
 import platform
 import plistlib
@@ -128,6 +132,80 @@ def _get_helper_data_dir(cfg: dict[str, Any]) -> Path:
     return data_dir
 
 
+def _get_packaging_refs_dir(cfg: dict[str, Any]) -> Path:
+    d = _get_helper_data_dir(cfg) / "cache" / "packaging_refs"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _get_packaging_ext_audio_dir(cfg: dict[str, Any]) -> Path:
+    d = _get_helper_data_dir(cfg) / "cache" / "packaging_ext_audio"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _validate_link_key(raw: str) -> str:
+    clean = str(raw or "").strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{4,48}", clean):
+        raise ValueError("无效的链接标识符")
+    return clean
+
+
+def _create_zero_copy_symlink(link_dir: Path, key: str, target_path: Path) -> Path:
+    safe_key = _validate_link_key(key)
+    for old in list(link_dir.glob(f"{safe_key}.*")):
+        try:
+            old.unlink(missing_ok=True)
+        except OSError:
+            pass
+    ext = target_path.suffix.lower() or ".bin"
+    link_path = link_dir / f"{safe_key}{ext}"
+    if link_path.exists() or link_path.is_symlink():
+        link_path.unlink(missing_ok=True)
+    link_path.symlink_to(target_path.resolve())
+    return link_path
+
+
+def _resolve_zero_copy_symlink(link_dir: Path, key: str) -> Path | None:
+    safe_key = _validate_link_key(key)
+    for cand in sorted(link_dir.glob(f"{safe_key}.*")):
+        try:
+            resolved = cand.resolve()
+            if resolved.is_file():
+                return resolved
+        except OSError:
+            pass
+    return None
+
+
+def _probe_audio_duration_sec(filepath: Path, proj_root: str) -> float:
+    ffprobe_bin = _find_tool_path("ffprobe", proj_root)
+    if not ffprobe_bin:
+        return 0.0
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(filepath),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return max(0.0, round(float(proc.stdout.strip()), 2))
+    except Exception:
+        pass
+    return 0.0
+
+
 def _dir_size_and_count(path: Path) -> tuple[int, int]:
     total_bytes = 0
     count = 0
@@ -189,6 +267,7 @@ def _find_tool_path(tool: str, project_root: str = "") -> str:
     cands.extend(
         [
             Path(__file__).resolve().parent.parent / "bin" / tool,
+            Path.home() / ".cosmos-mediavault" / "bin" / tool,
             Path.home() / ".cosmos-mediavault" / "bin" / tool,
             Path("/opt/homebrew/bin") / tool,
             Path("/usr/local/bin") / tool,
@@ -388,22 +467,19 @@ def start_client_install(cfg: dict[str, Any] | None = None) -> tuple[bool, str]:
                 else:
                     raise RuntimeError("当前系统请使用包管理器手动安装 ffmpeg")
 
-            # Step 2: Local Whisper ASR package (official PyPI first for global users, China mirror fallback)
+            # Step 2: Local Whisper ASR package
             if env_info["asr_engine"] == "none":
                 pkgs = ["faster-whisper>=1.1.0"]
                 if os_name == "Darwin" and arch == "arm64":
                     pkgs.append("mlx-whisper>=0.4.0")
-                _log(f"正在安装本地语音转写依赖（优先官方源）: {' '.join(pkgs)}...")
+                _log(f"正在安装本地语音转写依赖: {' '.join(pkgs)}...")
                 proc = subprocess.run(
-                    [py_exe, "-m", "pip", "install", "--timeout", "25", "--retries", "2", *pkgs],
+                    [py_exe, "-m", "pip", "install", "-i", "https://pypi.tuna.tsinghua.edu.cn/simple", *pkgs],
                     capture_output=True, text=True, check=False,
                 )
                 if proc.returncode != 0:
-                    _log("官方源连接较慢或受限，正在切换国内镜像源安装...")
-                    proc2 = subprocess.run(
-                        [py_exe, "-m", "pip", "install", "-i", "https://pypi.tuna.tsinghua.edu.cn/simple", "--timeout", "30", *pkgs],
-                        capture_output=True, text=True, check=False,
-                    )
+                    # Fallback to default PyPI if mirror failed
+                    proc2 = subprocess.run([py_exe, "-m", "pip", "install", *pkgs], capture_output=True, text=True, check=False)
                     if proc2.returncode != 0:
                         raise RuntimeError(f"pip 安装转写依赖失败: {proc2.stderr[-300:]}")
 
@@ -933,15 +1009,15 @@ def resolve_target_file(body: dict[str, Any], cfg: dict[str, Any]) -> Path:
             raise PermissionError(f"非法路径越界访问: {rel_path}")
         if Path(candidate).exists():
             return Path(candidate)
-        # Fallback: check local VAULT_DATA_DIR/uploads if specified
-        env_data = os.environ.get("VAULT_DATA_DIR", "").strip()
-        if env_data:
-            cand = os.path.realpath(os.path.join(env_data, "uploads", rel_path.lstrip("/")))
-            if Path(cand).exists():
-                return Path(cand)
+        # Fallback for Mac helper accessing NAS-staged uploads over mounted SMB share
+        for m in cfg.get("mounts") or []:
+            if isinstance(m, dict) and m.get("mac_prefix"):
+                smb_cand = os.path.realpath(os.path.join(base, rel_path.lstrip("/")))
+                if (smb_cand == base or smb_cand.startswith(base + os.sep)) and Path(smb_cand).exists():
+                    return Path(smb_cand)
         return Path(candidate)
 
-    if source_path:
+    if source_path and not source_path.startswith("/media/"):
         if not is_safe_local_path(source_path, cfg):
             raise PermissionError(f"非法路径越界访问: {source_path}")
         p = Path(os.path.realpath(source_path))
@@ -956,6 +1032,15 @@ def resolve_target_file(body: dict[str, Any], cfg: dict[str, Any]) -> Path:
                 if candidate != base and not candidate.startswith(base + os.sep):
                     raise PermissionError(f"非法路径越界访问: {rel_path}")
                 return Path(candidate)
+
+    if source_path.startswith("/media/audio_vault/"):
+        sub = source_path[len("/media/audio_vault/"):].lstrip("/")
+        for m in cfg.get("mounts") or []:
+            if isinstance(m, dict) and m.get("mac_prefix"):
+                base = os.path.realpath(os.path.join(str(m["mac_prefix"]), "素材", "智能音频总库"))
+                cand = os.path.realpath(os.path.join(base, sub))
+                if (cand == base or cand.startswith(base + os.sep)) and Path(cand).exists():
+                    return Path(cand)
 
     if rel_path:
         if not is_safe_local_path(rel_path, cfg):
@@ -1024,7 +1109,51 @@ def _fps_to_frame_duration(fps: float) -> tuple[str, int, int]:
 
 _GENERIC_FCP_KEYWORDS = frozenset({
     "视频", "空镜", "空镜素材", "素材", "画面", "片段", "实拍", "broll", "b-roll", "待分类",
+    "音频", "音乐", "音效", "背景音乐",
 })
+
+_FCP_KEYWORD_SYNONYMS: dict[str, str] = {
+    "书写": "书法书写",
+    "写字": "书法书写",
+    "毛笔写字": "书法书写",
+    "写毛笔字": "书法书写",
+    "毛笔书写": "书法书写",
+    "挥毫": "书法书写",
+    "练字": "书法书写",
+    "写书法": "书法书写",
+    "书法特写": "书法书写",
+    "书写特写": "书法书写",
+    "运笔": "书法书写",
+    "书法创作": "书法书写",
+    "国画": "国画绘制",
+    "画画": "国画绘制",
+    "水墨画": "国画绘制",
+    "绘画": "国画绘制",
+    "画国画": "国画绘制",
+    "国画创作": "国画绘制",
+    "研墨": "笔墨纸砚",
+    "磨墨": "笔墨纸砚",
+    "倒墨": "笔墨纸砚",
+    "笔墨": "笔墨纸砚",
+    "毛笔": "笔墨纸砚",
+    "宣纸": "笔墨纸砚",
+    "字帖": "碑帖字帖",
+    "碑帖": "碑帖字帖",
+    "拓片": "碑帖字帖",
+    "临帖": "碑帖字帖",
+    "盖章": "印章篆刻",
+    "印章": "印章篆刻",
+    "钤印": "印章篆刻",
+    "篆刻": "印章篆刻",
+}
+
+
+def normalize_fcp_keyword(tag: str) -> str:
+    """Normalize synonymous video/audio primary tags so FCP groups related clips into one collection."""
+    clean = str(tag or "").strip()
+    if not clean:
+        return ""
+    return _FCP_KEYWORD_SYNONYMS.get(clean.lower(), _FCP_KEYWORD_SYNONYMS.get(clean, clean))
 
 
 def pick_primary_fcp_keyword(tags: list[str] | None, category_name: str = "") -> str:
@@ -1032,11 +1161,11 @@ def pick_primary_fcp_keyword(tags: list[str] | None, category_name: str = "") ->
     clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
     for tag in clean_tags:
         if tag.lower() not in _GENERIC_FCP_KEYWORDS:
-            return tag
+            return normalize_fcp_keyword(tag)
     if clean_tags:
-        return clean_tags[0]
+        return normalize_fcp_keyword(clean_tags[0])
     cat = (category_name or "").strip()
-    return cat or "待分类"
+    return normalize_fcp_keyword(cat) or "待分类"
 
 
 def _assist_fcp_library_dialog(auto_confirm: bool) -> None:
@@ -1270,20 +1399,25 @@ def _clean_mark_ranges(raw: Any, duration: float) -> list[tuple[float, float]]:
 def build_fcpxml_for_assets(
     items: list[tuple[Path, dict[str, Any]]],
     library_path: Path | None = None,
+    event_name: str | None = None,
 ) -> str:
     """
     Build zero-copy FCPXML 1.11 referencing original files in place:
-    - Fixed isolated event: '历史资产'
-    - Primary keyword from tags (or category fallback)
+    - Fixed isolated event: '历史资产' (or '音频资产' when all items are audio, unless overridden)
+    - Supports video, image, and audio-only assets (hasVideo="0" hasAudio="1")
+    - Primary keyword from tags (or category fallback, synonym-normalized)
     - If an asset has browser I/O range marks, each range becomes a keyword range
       (<keyword start= duration=>) so FCP lists the useful sections directly; otherwise full-length keyword.
     - Includes <import-options> targeting library_path ONLY when exactly 1 FCP library is open
     """
     resources: list[str] = []
     clips: list[str] = []
+    all_audio = bool(items) and all(str(m.get("media_type") or "") == "audio" for _, m in items)
+    resolved_event = (event_name or "").strip() or ("音频资产" if all_audio else "历史资产")
+
     for idx, (target, m) in enumerate(items, start=1):
         fid, aid = f"f{idx}", f"a{idx}"
-        name = saxutils.escape(str(m.get("filename") or target.name))
+        name = saxutils.escape(str(m.get("title_cn") or m.get("filename") or target.name))
         src_uri = saxutils.escape(Path(os.path.abspath(str(target))).as_uri())
         width = int(m.get("width") or 1920) or 1920
         height = int(m.get("height") or 1080) or 1080
@@ -1291,9 +1425,44 @@ def build_fcpxml_for_assets(
         duration = float(m.get("duration") or 0.0)
         has_audio = bool(m.get("has_audio", 1))
         media_type = str(m.get("media_type") or "video")
-        note_raw = str(m.get("user_notes") or "").strip()
+        note_raw = str(m.get("user_notes") or m.get("summary") or "").strip()
         raw_tags = m.get("tags") if isinstance(m.get("tags"), list) else []
-        primary_kw = saxutils.escape(pick_primary_fcp_keyword(raw_tags, str(m.get("category_name") or "")))
+        primary_kw = saxutils.escape(pick_primary_fcp_keyword(raw_tags, str(m.get("category_name") or m.get("category") or "")))
+
+        clean_note = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", note_raw)
+        note_xml = f"\n                <note>{saxutils.escape(clean_note)}</note>" if clean_note else ""
+
+        if media_type == "audio":
+            sample_rate = int(m.get("sample_rate") or 48000) or 48000
+            channels = int(m.get("channels") or 2) or 2
+            safe_dur = max(0.2, duration)
+            num, den = 100, 4800
+            total_frames = max(1, round(safe_dur * den / num))
+            clip_dur = f"{total_frames * num}/{den}s"
+            audio_role = "music" if str(m.get("audio_kind") or "sfx") == "music" else "effects"
+            resources.append(
+                f'        <asset id="{aid}" name="{name}" start="0s" duration="{clip_dur}" '
+                f'hasVideo="0" hasAudio="1" audioSources="1" audioChannels="{channels}" audioRate="{sample_rate}">\n'
+                f'            <media-rep kind="original-media" src="{src_uri}"/>\n'
+                '        </asset>'
+            )
+            ranges = _clean_mark_ranges(m.get("marks"), safe_dur)
+            kw_lines: list[str] = []
+            if ranges:
+                for a, b in ranges:
+                    f_in = max(0, min(total_frames - 1, round(a * den / num)))
+                    f_out = min(total_frames, max(f_in + 1, round(b * den / num)))
+                    kw_lines.append(
+                        f'\n                <keyword start="{f_in * num}/{den}s" duration="{(f_out - f_in) * num}/{den}s" value="{primary_kw}"/>'
+                    )
+            else:
+                kw_lines.append(f'\n                <keyword start="0s" duration="{clip_dur}" value="{primary_kw}"/>')
+            clips.append(
+                f'<asset-clip ref="{aid}" name="{name}" start="0s" duration="{clip_dur}" audioRole="{audio_role}">'
+                f"{note_xml}{''.join(kw_lines)}"
+                "\n            </asset-clip>"
+            )
+            continue
 
         frame_dur, num, den = _fps_to_frame_duration(fps)
         is_image = media_type == "image" or duration <= 0.0
@@ -1330,10 +1499,8 @@ def build_fcpxml_for_assets(
             '        </asset>'
         )
 
-        clean_note = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", note_raw)
-        note_xml = f"\n                <note>{saxutils.escape(clean_note)}</note>" if clean_note else ""
         ranges = [] if is_image else _clean_mark_ranges(m.get("marks"), duration)
-        kw_lines: list[str] = []
+        kw_lines = []
         if ranges:
             for a, b in ranges:
                 f_in = max(0, min(total_frames - 1, round(a * den / num)))
@@ -1350,7 +1517,7 @@ def build_fcpxml_for_assets(
             "\n            </asset-clip>"
         )
 
-    event_xml = '<event name="历史资产">\n            ' + "\n            ".join(clips) + "\n        </event>"
+    event_xml = f'<event name="{saxutils.escape(resolved_event)}">\n            ' + "\n            ".join(clips) + "\n        </event>"
     opts = [
         '        <option key="copy assets" value="0"/>\n',
         '        <option key="suppress warnings" value="1"/>\n',
@@ -1380,9 +1547,10 @@ def build_fcpxml_for_media(
     target: Path,
     meta: dict[str, Any] | None = None,
     library_path: Path | None = None,
+    event_name: str | None = None,
 ) -> str:
     """Single-asset wrapper around build_fcpxml_for_assets (keeps existing callers working)."""
-    return build_fcpxml_for_assets([(target, meta or {})], library_path)
+    return build_fcpxml_for_assets([(target, meta or {})], library_path, event_name=event_name)
 
 
 def find_media_in_fcp_library(library_path: Path, target: Path) -> str | None:
@@ -1548,7 +1716,7 @@ def import_media_into_fcp(target: Path, body: dict[str, Any], cfg: dict[str, Any
                 "open_libraries_count": len(open_libs),
             }
 
-    xml_text = build_fcpxml_for_media(target, body, chosen_lib)
+    xml_text = build_fcpxml_for_media(target, body, chosen_lib, event_name=body.get("event_name"))
     xml_path = tmp_dir / f"fcp_import_{uuid.uuid4().hex[:8]}.fcpxml"
     xml_path.write_text(xml_text, encoding="utf-8")
 
@@ -1567,6 +1735,51 @@ def import_media_into_fcp(target: Path, body: dict[str, Any], cfg: dict[str, Any
         "path": str(target),
         "xml_path": str(xml_path),
         "primary_keyword": primary_kw,
+        "auto_library": chosen_lib.name if chosen_lib else "",
+        "auto_confirm_single_lib": single_lib_mode,
+        "open_libraries_count": len(open_libs),
+    }
+
+
+def import_batch_into_fcp(raw_items: list[dict[str, Any]], cfg: dict[str, Any], event_name: str | None = None) -> dict[str, Any]:
+    """Batch-import multiple local/NAS media or audio assets into FCP via a single zero-copy FCPXML 1.11."""
+    if not is_fcp_installed():
+        raise FileNotFoundError("未检测到 Final Cut Pro（仅支持 macOS）")
+    resolved: list[tuple[Path, dict[str, Any]]] = []
+    for meta in raw_items:
+        if not isinstance(meta, dict):
+            continue
+        target = resolve_target_file(meta, cfg)
+        if not target.exists():
+            raise FileNotFoundError(f"未找到文件（请确认共享磁盘已挂载）: {target}")
+        resolved.append((target, meta))
+    if not resolved:
+        raise ValueError("请至少选择一条有效素材")
+
+    tmp_dir = Path(tempfile.gettempdir()) / "cosmos_fcp_tmp"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    old_xmls = sorted(tmp_dir.glob("fcp_import_*.fcpxml"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for stale in old_xmls[2:]:
+        stale.unlink(missing_ok=True)
+
+    open_libs = detect_open_fcp_libraries()
+    single_lib_mode = len(open_libs) == 1
+    chosen_lib = open_libs[0] if single_lib_mode else None
+    xml_text = build_fcpxml_for_assets(resolved, chosen_lib, event_name=event_name)
+    xml_path = tmp_dir / f"fcp_import_{uuid.uuid4().hex[:8]}.fcpxml"
+    xml_path.write_text(xml_text, encoding="utf-8")
+    launch_via = _open_fcpxml_in_fcp(xml_path)
+    if platform.system() == "Darwin":
+        threading.Thread(
+            target=_assist_fcp_library_dialog,
+            args=(single_lib_mode,),
+            daemon=True,
+        ).start()
+    return {
+        "ok": True,
+        "count": len(resolved),
+        "launch_via": launch_via,
+        "xml_path": str(xml_path),
         "auto_library": chosen_lib.name if chosen_lib else "",
         "auto_confirm_single_lib": single_lib_mode,
         "open_libraries_count": len(open_libs),
@@ -1654,7 +1867,7 @@ class HelperJobTracker:
                 if any(k in msg for k in ("Errno 65", "No route to host", "EHOSTUNREACH")):
                     msg = (
                         "macOS 拦截了本机助手局域网权限 (Errno 65)："
-                        "请在「系统设置 → 隐私与安全性 → 本地网络」中允许「MediaVault 本机助手 / Python」访问本地网络后重试"
+                        "请在「系统设置 → 隐私与安全性 → 本地网络」中允许「空影本机助手 / Python」访问本地网络后重试"
                     )
                 with self._lock:
                     if self._current and self._current["job_id"] == job_id:
@@ -2162,7 +2375,12 @@ def _process_one_local_media(body: dict[str, Any], helper_cfg: dict[str, Any]) -
         mount_id = str(existing_asset.get("mount_id") or "")
         rel_path = str(existing_asset.get("relative_path") or "")
         uid = str(existing_asset.get("asset_uid") or make_asset_uid(source_abs))
-        dir_level1, dir_level2, semantic_path = extract_semantic_path(rel_path, source_abs, subfolder, str(cat.get("name") or ""), cfg=runtime_cfg)
+        if mount_id == "__uploads__":
+            dir_level1 = str(existing_asset.get("dir_level1") or "") or str(cat.get("name") or "")
+            dir_level2 = str(existing_asset.get("dir_level2") or "") or "默认目录"
+            semantic_path = str(existing_asset.get("semantic_path") or "") or dir_level1
+        else:
+            dir_level1, dir_level2, semantic_path = extract_semantic_path(rel_path, source_abs, subfolder, str(cat.get("name") or ""), cfg=runtime_cfg)
     else:
         source_abs = str(fpath)
         mount_id, rel_path = map_mac_to_mount(runtime_cfg, source_abs)
@@ -2389,9 +2607,112 @@ class ClientHelperHandler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin") or "*"
         self.send_header("Access-Control-Allow-Origin", origin)
         self.send_header("Vary", "Origin")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Range")
+        self.send_header("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
         self.send_header("Access-Control-Allow-Private-Network", "true")
+
+    def _send_file_range(self, filepath: Path, mime_type: str, head_only: bool = False) -> None:
+        total = filepath.stat().st_size
+        range_hdr = str(self.headers.get("Range") or "").strip()
+        start = 0
+        end = max(0, total - 1)
+        is_partial = False
+        max_open_chunk = 8 * 1024 * 1024
+        if range_hdr.startswith("bytes="):
+            spec = range_hdr[6:].split(",", 1)[0].strip()
+            m_rng = re.fullmatch(r"(\d*)-(\d*)", spec)
+            if m_rng:
+                s_raw, e_raw = m_rng.group(1), m_rng.group(2)
+                if s_raw == "" and e_raw != "":
+                    suffix_len = min(int(e_raw), max_open_chunk)
+                    start = max(0, total - suffix_len)
+                    end = max(0, total - 1)
+                    is_partial = True
+                elif s_raw != "":
+                    start = int(s_raw)
+                    if start >= total and total > 0:
+                        self.send_response(416)
+                        self._send_cors_headers()
+                        self.send_header("Content-Range", f"bytes */{total}")
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                    if e_raw != "":
+                        end = min(int(e_raw), max(0, total - 1))
+                    else:
+                        end = min(max(0, total - 1), start + max_open_chunk - 1)
+                    is_partial = True
+
+        length = max(0, end - start + 1) if total > 0 else 0
+        self.send_response(206 if is_partial else 200)
+        self._send_cors_headers()
+        self.send_header("Content-Type", mime_type)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")
+        if is_partial:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.send_header("Content-Length", str(length))
+        self.end_headers()
+        if head_only or length <= 0:
+            return
+        try:
+            with filepath.open("rb") as fh:
+                fh.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = fh.read(min(262144, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def do_HEAD(self) -> None:
+        route = self.path.split("?")[0]
+        cfg = load_helper_config()
+        if route.startswith("/packaging/ref-video/"):
+            pid = route.removeprefix("/packaging/ref-video/").strip("/")
+            try:
+                target = _resolve_zero_copy_symlink(_get_packaging_refs_dir(cfg), pid)
+            except ValueError:
+                self.send_response(400)
+                self._send_cors_headers()
+                self.end_headers()
+                return
+            if target is None or not target.is_file():
+                self.send_response(404)
+                self._send_cors_headers()
+                self.end_headers()
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            if not ctype:
+                ctype = "video/quicktime" if target.suffix.lower() == ".mov" else "video/mp4"
+            self._send_file_range(target, ctype, head_only=True)
+            return
+
+        if route.startswith("/packaging/ext-audio/"):
+            aid = route.removeprefix("/packaging/ext-audio/").strip("/")
+            try:
+                target = _resolve_zero_copy_symlink(_get_packaging_ext_audio_dir(cfg), aid)
+            except ValueError:
+                self.send_response(400)
+                self._send_cors_headers()
+                self.end_headers()
+                return
+            if target is None or not target.is_file():
+                self.send_response(404)
+                self._send_cors_headers()
+                self.end_headers()
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            self._send_file_range(target, ctype or "audio/mpeg", head_only=True)
+            return
+
+        self.send_response(404)
+        self._send_cors_headers()
+        self.end_headers()
 
     def _send_json(self, code: int, payload: dict[str, Any]) -> None:
         raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -2426,7 +2747,7 @@ class ClientHelperHandler(BaseHTTPRequestHandler):
                 200,
                 {
                     "ok": True,
-                    "service": "MediaVault 本地联动助手",
+                    "service": "空影 (koshow) 本地联动助手",
                     "os_name": platform.system(),
                     "root_mounted": mounted,
                     "fcp_installed": is_fcp_installed(),
@@ -2475,6 +2796,37 @@ class ClientHelperHandler(BaseHTTPRequestHandler):
             finally:
                 if cleanup:
                     art_path.unlink(missing_ok=True)
+            return
+
+        if route.startswith("/packaging/ref-video/"):
+            pid = route.removeprefix("/packaging/ref-video/").strip("/")
+            try:
+                target = _resolve_zero_copy_symlink(_get_packaging_refs_dir(cfg), pid)
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "invalid project_id"})
+                return
+            if target is None or not target.is_file():
+                self._send_json(404, {"ok": False, "error": "reference video symlink not found"})
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            if not ctype:
+                ext_l = target.suffix.lower()
+                ctype = "video/quicktime" if ext_l == ".mov" else "video/mp4"
+            self._send_file_range(target, ctype)
+            return
+
+        if route.startswith("/packaging/ext-audio/"):
+            aid = route.removeprefix("/packaging/ext-audio/").strip("/")
+            try:
+                target = _resolve_zero_copy_symlink(_get_packaging_ext_audio_dir(cfg), aid)
+            except ValueError:
+                self._send_json(400, {"ok": False, "error": "invalid audio key"})
+                return
+            if target is None or not target.is_file():
+                self._send_json(404, {"ok": False, "error": "external audio symlink not found"})
+                return
+            ctype, _ = mimetypes.guess_type(str(target))
+            self._send_file_range(target, ctype or "audio/mpeg")
             return
 
         if route == "/net/check":
@@ -2623,6 +2975,724 @@ class ClientHelperHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "cancelled": False, "paths": paths})
             return
 
+        if route == "/pick-audio-files":
+            if platform.system() != "Darwin":
+                self._send_json(501, {"ok": False, "error": "当前仅 macOS 支持访达弹窗选音频，请使用网页拖拽上传"})
+                return
+            script = (
+                'set chosen to choose file of type {"public.audio"} with prompt "请选择要导入智能音频库的音乐或音效（可多选）" with multiple selections allowed\n'
+                'set out to ""\n'
+                'repeat with f in chosen\n'
+                '  set out to out & POSIX path of f & linefeed\n'
+                'end repeat\n'
+                'return out'
+            )
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                self._send_json(200, {"ok": True, "cancelled": True, "paths": []})
+                return
+            paths = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+            self._send_json(200, {"ok": True, "cancelled": False, "paths": paths})
+            return
+
+        if route == "/packaging/pick-video":
+            if platform.system() != "Darwin":
+                self._send_json(501, {"ok": False, "error": "当前仅 macOS 支持访达弹窗选视频，请直接拖拽 720p 参考视频到页面"})
+                return
+            try:
+                body = self._read_json_body()
+            except Exception:
+                body = {}
+            project_id = str(body.get("project_id") or "").strip()
+            script = (
+                'set chosen to choose file of type {"public.movie"} with prompt "请选择 720p 参考成片（MP4 / MOV）"\n'
+                'return POSIX path of chosen'
+            )
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                self._send_json(200, {"ok": True, "cancelled": True, "path": ""})
+                return
+            vpath = proc.stdout.strip()
+            v_file = Path(vpath)
+            stream_url = ""
+            if project_id and re.fullmatch(r"[a-zA-Z0-9_-]{4,48}", project_id) and v_file.is_file():
+                try:
+                    _create_zero_copy_symlink(_get_packaging_refs_dir(cfg), project_id, v_file)
+                    port = int(cfg.get("port") or DEFAULT_PORT)
+                    stream_url = f"http://127.0.0.1:{port}/packaging/ref-video/{project_id}?t={int(time.time())}"
+                except Exception:
+                    stream_url = ""
+            self._send_json(200, {
+                "ok": True,
+                "cancelled": False,
+                "path": vpath,
+                "filename": v_file.name,
+                "stream_url": stream_url,
+            })
+            return
+
+        if route == "/packaging/register-ref-video":
+            try:
+                body = self._read_json_body()
+            except Exception:
+                body = {}
+            project_id = str(body.get("project_id") or "").strip()
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{4,48}", project_id):
+                self._send_json(400, {"ok": False, "error": "无效的 project_id"})
+                return
+            raw_path = str(body.get("path") or "").strip()
+            refs_dir = _get_packaging_refs_dir(cfg)
+            target: Path | None = None
+            if raw_path:
+                cand = Path(raw_path).expanduser()
+                if cand.is_file():
+                    try:
+                        _create_zero_copy_symlink(refs_dir, project_id, cand)
+                        target = cand.resolve()
+                    except Exception:
+                        target = None
+            if target is None:
+                target = _resolve_zero_copy_symlink(refs_dir, project_id)
+            if target is None or not target.is_file():
+                self._send_json(200, {"ok": True, "exists": False})
+                return
+            port = int(cfg.get("port") or DEFAULT_PORT)
+            self._send_json(200, {
+                "ok": True,
+                "exists": True,
+                "path": str(target),
+                "filename": target.name,
+                "stream_url": f"http://127.0.0.1:{port}/packaging/ref-video/{project_id}?t={int(time.time())}",
+            })
+            return
+
+        if route == "/packaging/extract-ref-peaks":
+            try:
+                body = self._read_json_body()
+            except Exception:
+                body = {}
+            project_id = str(body.get("project_id") or "").strip()
+            raw_path = str(body.get("path") or "").strip()
+            target: Path | None = None
+            if project_id:
+                try:
+                    target = _resolve_zero_copy_symlink(_get_packaging_refs_dir(cfg), project_id)
+                except ValueError:
+                    target = None
+            if target is None and raw_path:
+                cand = Path(raw_path).expanduser()
+                if cand.is_file():
+                    target = cand.resolve()
+            if target is None or not target.is_file():
+                self._send_json(404, {"ok": False, "error": "参考视频不存在或尚未建立零拷贝挂载"})
+                return
+
+            proj_root = str(cfg.get("project_root") or Path(__file__).resolve().parent.parent)
+            ffmpeg_bin = _find_tool_path("ffmpeg", proj_root)
+            ffprobe_bin = _find_tool_path("ffprobe", proj_root)
+            dur = _probe_audio_duration_sec(target, proj_root)
+            fps = 30.0
+            if ffprobe_bin:
+                try:
+                    p_fps = subprocess.run(
+                        [
+                            ffprobe_bin,
+                            "-v",
+                            "error",
+                            "-select_streams",
+                            "v:0",
+                            "-show_entries",
+                            "stream=avg_frame_rate,r_frame_rate",
+                            "-of",
+                            "default=noprint_wrappers=1:nokey=1",
+                            str(target),
+                        ],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                        check=False,
+                    )
+                    for line in p_fps.stdout.splitlines():
+                        line = line.strip()
+                        if "/" in line:
+                            num_s, den_s = line.split("/", 1)
+                            if float(den_s or 0) > 0 and float(num_s or 0) > 0:
+                                raw_fps = float(num_s) / float(den_s)
+                                stds = [23.976, 24.0, 25.0, 29.97, 30.0, 50.0, 59.94, 60.0]
+                                fps = min(stds, key=lambda x: abs(x - raw_fps))
+                                break
+                except Exception:
+                    pass
+
+            compact_peaks: list[float] = []
+            hi_b64 = ""
+            speech_segs: list[dict[str, float]] = []
+            if ffmpeg_bin:
+                try:
+                    proc = subprocess.run(
+                        [
+                            ffmpeg_bin,
+                            "-v",
+                            "error",
+                            "-i",
+                            str(target),
+                            "-vn",
+                            "-ac",
+                            "1",
+                            "-ar",
+                            "8000",
+                            "-f",
+                            "s16le",
+                            "pipe:1",
+                        ],
+                        capture_output=True,
+                        timeout=180,
+                        check=False,
+                    )
+                    raw_pcm = proc.stdout or b""
+                    n_samples = len(raw_pcm) // 2
+                    if n_samples > 0:
+                        samples = pyarray("h")
+                        samples.frombytes(raw_pcm[: n_samples * 2])
+                        if sys.byteorder == "big":
+                            samples.byteswap()
+                        if dur <= 0:
+                            dur = round(n_samples / 8000.0, 2)
+
+                        compact_bins = 2000
+                        c_step = max(1, n_samples // compact_bins)
+                        c_raw: list[float] = []
+                        max_c = 1.0
+                        for i in range(compact_bins):
+                            s0 = i * c_step
+                            if s0 >= n_samples:
+                                c_raw.append(0.0)
+                                continue
+                            e0 = min(n_samples, s0 + c_step)
+                            stride = max(1, (e0 - s0) // 16)
+                            pk = 0
+                            for j in range(s0, e0, stride):
+                                av = abs(samples[j])
+                                if av > pk:
+                                    pk = av
+                            if pk > max_c:
+                                max_c = float(pk)
+                            c_raw.append(float(pk))
+                        compact_peaks = [
+                            round(max(0.04, min(1.0, math.pow(v / max_c, 1.2))), 3)
+                            for v in c_raw
+                        ]
+
+                        hi_bins = min(24000, max(4000, math.ceil(max(1.0, dur) * 24)))
+                        h_step = max(1, n_samples // hi_bins)
+                        h_raw: list[float] = []
+                        max_h = 1.0
+                        for i in range(hi_bins):
+                            s0 = i * h_step
+                            if s0 >= n_samples:
+                                h_raw.append(0.0)
+                                continue
+                            e0 = min(n_samples, s0 + h_step)
+                            stride = max(1, (e0 - s0) // 8)
+                            pk = 0
+                            for j in range(s0, e0, stride):
+                                av = abs(samples[j])
+                                if av > pk:
+                                    pk = av
+                            if pk > max_h:
+                                max_h = float(pk)
+                            h_raw.append(float(pk))
+                        hi_bytes = bytearray(
+                            max(10, min(255, int(math.pow(v / max_h, 1.25) * 255)))
+                            for v in h_raw
+                        )
+                        hi_b64 = base64.b64encode(bytes(hi_bytes)).decode("ascii")
+
+                        # Detect coarse speech energy windows at 8kHz (80ms = 640 samples)
+                        win_samples = 640
+                        win_rms: list[float] = []
+                        peak_rms = 0.0
+                        for off in range(0, n_samples - win_samples + 1, win_samples):
+                            acc = 0.0
+                            cnt = 0
+                            for j in range(off, off + win_samples, 8):
+                                val = samples[j] / 32768.0
+                                acc += val * val
+                                cnt += 1
+                            rms = math.sqrt(acc / max(1, cnt))
+                            if rms > peak_rms:
+                                peak_rms = rms
+                            win_rms.append(rms)
+                        thresh = max(0.01, peak_rms * 0.08)
+                        raw_sp: list[tuple[float, float]] = []
+                        act_s: float | None = None
+                        for wi, r_val in enumerate(win_rms):
+                            t_val = wi * 0.08
+                            if r_val >= thresh:
+                                if act_s is None:
+                                    act_s = t_val
+                            elif act_s is not None:
+                                if t_val - act_s >= 0.24:
+                                    raw_sp.append((act_s, t_val))
+                                act_s = None
+                        if act_s is not None:
+                            raw_sp.append((act_s, dur))
+                        for sa, sb in raw_sp:
+                            if not speech_segs or sa - speech_segs[-1]["end"] > 0.55:
+                                speech_segs.append({"start": round(sa, 2), "end": round(sb, 2)})
+                            else:
+                                speech_segs[-1]["end"] = round(sb, 2)
+                except Exception:
+                    pass
+
+            if not compact_peaks:
+                compact_peaks = [0.14] * 400
+            self._send_json(200, {
+                "ok": True,
+                "duration": dur,
+                "fps": fps,
+                "compact_peaks": compact_peaks,
+                "hi_res_peaks_b64": hi_b64,
+                "speech_segments": speech_segs,
+            })
+            return
+
+        if route == "/packaging/transcribe-ref-range":
+            try:
+                body = self._read_json_body()
+                project_id = str(body.get("project_id") or "").strip()
+                r_in = max(0.0, float(body.get("range_in") or 0.0))
+                r_out = max(r_in + 0.3, float(body.get("range_out") or (r_in + 10.0)))
+                span = min(45.0, r_out - r_in)
+                target = _resolve_zero_copy_symlink(_get_packaging_refs_dir(cfg), project_id) if project_id else None
+                if target is None or not target.is_file():
+                    self._send_json(200, {"ok": False, "engine": "no-video", "text": "", "segments": []})
+                    return
+                proj_root = str(cfg.get("project_root") or Path(__file__).resolve().parent.parent)
+                ffmpeg_bin = _find_tool_path("ffmpeg", proj_root)
+                if not ffmpeg_bin:
+                    self._send_json(200, {"ok": False, "engine": "no-ffmpeg", "text": "", "segments": []})
+                    return
+                whisper_cache = Path(proj_root) / "data" / "cache" / "whisper"
+                whisper_cache.mkdir(parents=True, exist_ok=True)
+                hub_dir = whisper_cache / "hub"
+                hub_dir.mkdir(parents=True, exist_ok=True)
+                os.environ["HF_HOME"] = str(whisper_cache)
+                os.environ["HF_HUB_CACHE"] = str(hub_dir)
+                os.environ["HUGGINGFACE_HUB_CACHE"] = str(hub_dir)
+
+                segments_out: list[dict[str, Any]] = []
+                engine = "none"
+                with tempfile.TemporaryDirectory() as td:
+                    wav_fp = Path(td) / "ref_slice_16k.wav"
+                    proc = subprocess.run(
+                        [
+                            ffmpeg_bin,
+                            "-v",
+                            "error",
+                            "-y",
+                            "-ss",
+                            f"{r_in:.3f}",
+                            "-t",
+                            f"{span:.3f}",
+                            "-i",
+                            str(target),
+                            "-vn",
+                            "-ac",
+                            "1",
+                            "-ar",
+                            "16000",
+                            str(wav_fp),
+                        ],
+                        capture_output=True,
+                        timeout=60,
+                        check=False,
+                    )
+                    if proc.returncode != 0 or not wav_fp.is_file():
+                        self._send_json(200, {"ok": False, "engine": "slice-failed", "text": "", "segments": []})
+                        return
+                    try:
+                        from asr import has_speech_energy, strip_whisper_hallucinations
+                        has_voice, _ = has_speech_energy(wav_fp)
+                    except Exception:
+                        has_voice = True
+                        strip_whisper_hallucinations = lambda t: str(t or "").strip()  # noqa: E731
+                    if not has_voice:
+                        self._send_json(200, {"ok": True, "engine": "silence-skip", "text": "", "segments": []})
+                        return
+                    try:
+                        import mlx_whisper  # type: ignore
+
+                        engine = "mlx-whisper"
+                        res = mlx_whisper.transcribe(
+                            str(wav_fp),
+                            path_or_hf_repo="mlx-community/whisper-small-mlx",
+                            language="zh",
+                            condition_on_previous_text=False,
+                        )
+                        for s in (res or {}).get("segments") or []:
+                            txt = strip_whisper_hallucinations(str(s.get("text") or "").strip())
+                            s_st = float(s.get("start") or 0.0)
+                            s_en = min(span, float(s.get("end") or 0.0))
+                            if txt and s_st < span + 0.1 and s_en > s_st:
+                                segments_out.append({
+                                    "start": round(r_in + s_st, 2),
+                                    "end": round(r_in + s_en, 2),
+                                    "text": txt,
+                                })
+                    except ImportError:
+                        try:
+                            from faster_whisper import WhisperModel  # type: ignore
+
+                            engine = "faster-whisper"
+                            model = WhisperModel("small", device="cpu", compute_type="int8", download_root=str(whisper_cache))
+                            segs, _ = model.transcribe(str(wav_fp), language="zh", vad_filter=True)
+                            for s in segs:
+                                txt = strip_whisper_hallucinations(str(s.text or "").strip())
+                                s_st = float(s.start or 0.0)
+                                s_en = min(span, float(s.end or 0.0))
+                                if txt and s_st < span + 0.1 and s_en > s_st:
+                                    segments_out.append({
+                                        "start": round(r_in + s_st, 2),
+                                        "end": round(r_in + s_en, 2),
+                                        "text": txt,
+                                    })
+                        except ImportError:
+                            engine = "none"
+                if len(segments_out) >= 3 and len({s["text"] for s in segments_out}) == 1:
+                    segments_out = []
+                if engine == "none":
+                    self._send_json(200, {"ok": False, "engine": "none", "text": "", "segments": []})
+                    return
+                full_text = " ".join(s["text"] for s in segments_out).strip()
+                self._send_json(200, {"ok": True, "engine": engine, "text": full_text, "segments": segments_out})
+            except Exception as exc:
+                self._send_json(200, {"ok": False, "engine": "error", "error": str(exc), "text": "", "segments": []})
+            return
+
+        if route == "/packaging/pick-audio":
+            if platform.system() != "Darwin":
+                self._send_json(501, {"ok": False, "error": "当前仅 macOS 支持访达弹窗选音频，请使用网页直接选择音频文件"})
+                return
+            script = (
+                'set chosen to choose file of type {"public.audio"} with prompt "请选择本地音频素材（可多选，仅创建零拷贝软链接导入当前工程）" with multiple selections allowed\n'
+                'set out to ""\n'
+                'repeat with f in chosen\n'
+                '  set out to out & POSIX path of f & linefeed\n'
+                'end repeat\n'
+                'return out'
+            )
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                self._send_json(200, {"ok": True, "cancelled": True, "items": []})
+                return
+            paths = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+            ext_dir = _get_packaging_ext_audio_dir(cfg)
+            proj_root = str(cfg.get("project_root") or Path(__file__).resolve().parent.parent)
+            port = int(cfg.get("port") or DEFAULT_PORT)
+            items: list[dict[str, Any]] = []
+            for p_str in paths:
+                ap = Path(p_str)
+                if not ap.is_file():
+                    continue
+                ext_id = f"ext_{uuid.uuid4().hex[:12]}"
+                try:
+                    _create_zero_copy_symlink(ext_dir, ext_id, ap)
+                except Exception:
+                    continue
+                dur = _probe_audio_duration_sec(ap, proj_root)
+                items.append({
+                    "ext_id": ext_id,
+                    "filename": ap.name,
+                    "title_cn": ap.stem,
+                    "mac_path": str(ap),
+                    "duration": dur or 10.0,
+                    "stream_url": f"http://127.0.0.1:{port}/packaging/ext-audio/{ext_id}",
+                })
+            self._send_json(200, {"ok": True, "cancelled": False, "items": items})
+            return
+
+        if route == "/packaging/pick-fcpxml":
+            if platform.system() != "Darwin":
+                self._send_json(501, {"ok": False, "error": "当前仅 macOS 支持访达原生选取 .fcpxmld 包，请直接将 XML 拖入页面"})
+                return
+            script = (
+                'set chosen to choose file with prompt "请选择 Final Cut Pro 导出的 XML 文件（支持 .fcpxmld 与 .fcpxml）"\n'
+                'return POSIX path of chosen'
+            )
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+            if proc.returncode != 0:
+                self._send_json(200, {"ok": True, "cancelled": True, "filename": "", "fcpxml": ""})
+                return
+            chosen_raw = proc.stdout.strip().rstrip("/")
+            chosen_path = Path(chosen_raw)
+            xml_file: Path | None = None
+            if chosen_path.is_dir():
+                info_cand = chosen_path / "Info.fcpxml"
+                if info_cand.is_file():
+                    xml_file = info_cand
+                else:
+                    for ext in ("*.fcpxml", "*.xml"):
+                        found = sorted(chosen_path.glob(ext))
+                        if found:
+                            xml_file = found[0]
+                            break
+            elif chosen_path.is_file():
+                xml_file = chosen_path
+
+            if xml_file is None or not xml_file.is_file():
+                self._send_json(400, {"ok": False, "error": "未能从所选路径读取到有效的 Final Cut XML 文件"})
+                return
+            try:
+                xml_text = xml_file.read_text(encoding="utf-8", errors="replace")
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": f"读取 XML 文件失败: {exc}"})
+                return
+            if "<fcpxml" not in xml_text:
+                self._send_json(400, {"ok": False, "error": "所选文件不是有效的 Final Cut Pro FCPXML 文件"})
+                return
+            self._send_json(200, {
+                "ok": True,
+                "cancelled": False,
+                "filename": chosen_path.name,
+                "fcpxml": xml_text,
+            })
+            return
+
+        if route == "/packaging/transcribe-local":
+            try:
+                body = self._read_json_body()
+                raw_path = str(body.get("path") or "").strip()
+                if not raw_path or not Path(raw_path).is_file():
+                    self._send_json(400, {"ok": False, "error": "参考视频文件不存在或未授权本机路径"})
+                    return
+                proj_root = str(cfg.get("project_root") or Path(__file__).resolve().parent.parent)
+                ffmpeg_bin = _find_tool_path("ffmpeg", proj_root)
+                if not ffmpeg_bin:
+                    self._send_json(400, {"ok": False, "error": "未检测到本机 FFmpeg，请先运行本机助手一键安装"})
+                    return
+
+                whisper_cache = Path(proj_root) / "data" / "cache" / "whisper"
+                whisper_cache.mkdir(parents=True, exist_ok=True)
+                hub_dir = whisper_cache / "hub"
+                hub_dir.mkdir(parents=True, exist_ok=True)
+                os.environ["HF_HOME"] = str(whisper_cache)
+                os.environ["HF_HUB_CACHE"] = str(hub_dir)
+                os.environ["HUGGINGFACE_HUB_CACHE"] = str(hub_dir)
+
+                segments_out: list[dict[str, Any]] = []
+                with tempfile.TemporaryDirectory() as td:
+                    wav_fp = Path(td) / "ref_16k.wav"
+                    proc = subprocess.run(
+                        [ffmpeg_bin, "-v", "error", "-y", "-i", raw_path, "-vn", "-ac", "1", "-ar", "16000", str(wav_fp)],
+                        capture_output=True,
+                        text=True,
+                        timeout=180,
+                        check=False,
+                    )
+                    if proc.returncode != 0 or not wav_fp.exists():
+                        self._send_json(500, {"ok": False, "error": "提取 16kHz 参考音轨失败"})
+                        return
+
+                    engine = "none"
+                    try:
+                        import mlx_whisper  # type: ignore
+
+                        engine = "mlx-whisper"
+                        res = mlx_whisper.transcribe(
+                            str(wav_fp),
+                            path_or_hf_repo="mlx-community/whisper-small-mlx",
+                            language="zh",
+                            condition_on_previous_text=False,
+                        )
+                        for s in (res or {}).get("segments") or []:
+                            txt = str(s.get("text") or "").strip()
+                            if txt:
+                                segments_out.append({
+                                    "start": round(float(s.get("start") or 0.0), 2),
+                                    "end": round(float(s.get("end") or 0.0), 2),
+                                    "text": txt,
+                                })
+                    except ImportError:
+                        try:
+                            from faster_whisper import WhisperModel  # type: ignore
+
+                            engine = "faster-whisper"
+                            model = WhisperModel("small", device="cpu", compute_type="int8", download_root=str(whisper_cache))
+                            segs, _ = model.transcribe(str(wav_fp), language="zh", vad_filter=True)
+                            for s in segs:
+                                txt = str(s.text or "").strip()
+                                if txt:
+                                    segments_out.append({
+                                        "start": round(float(s.start or 0.0), 2),
+                                        "end": round(float(s.end or 0.0), 2),
+                                        "text": txt,
+                                    })
+                        except ImportError:
+                            engine = "none"
+
+                if engine == "none":
+                    self._send_json(400, {"ok": False, "error": "本机暂未安装 Whisper，可直接上传 .srt 字幕文件替代"})
+                    return
+                self._send_json(200, {"ok": True, "engine": engine, "segments": segments_out})
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        if route == "/packaging/transcribe-audio-blob":
+            try:
+                body = self._read_json_body()
+                raw_b64 = str(body.get("audio_wav_b64") or "").strip()
+                offset_sec = float(body.get("offset_sec") or 0.0)
+                if "," in raw_b64 and raw_b64.startswith("data:"):
+                    raw_b64 = raw_b64.split(",", 1)[1].strip()
+                if not raw_b64:
+                    self._send_json(400, {"ok": False, "error": "缺少音频数据"})
+                    return
+                wav_bytes = base64.b64decode(raw_b64)
+                if len(wav_bytes) > 8 * 1024 * 1024:
+                    self._send_json(400, {"ok": False, "error": "区间音频切片超过 8MB 上限"})
+                    return
+
+                proj_root = str(cfg.get("project_root") or Path(__file__).resolve().parent.parent)
+                whisper_cache = Path(proj_root) / "data" / "cache" / "whisper"
+                whisper_cache.mkdir(parents=True, exist_ok=True)
+                hub_dir = whisper_cache / "hub"
+                hub_dir.mkdir(parents=True, exist_ok=True)
+                os.environ["HF_HOME"] = str(whisper_cache)
+                os.environ["HF_HUB_CACHE"] = str(hub_dir)
+                os.environ["HUGGINGFACE_HUB_CACHE"] = str(hub_dir)
+
+                segments_out: list[dict[str, Any]] = []
+                engine = "none"
+                with tempfile.TemporaryDirectory() as td:
+                    wav_fp = Path(td) / "range_16k.wav"
+                    wav_fp.write_bytes(wav_bytes)
+
+                    wav_dur = 45.0
+                    try:
+                        import wave as _wave
+                        with _wave.open(str(wav_fp), "rb") as _wf:
+                            wav_dur = max(0.2, _wf.getnframes() / float(max(1, _wf.getframerate())))
+                    except Exception:
+                        pass
+
+                    try:
+                        from asr import has_speech_energy, strip_whisper_hallucinations
+                        has_voice, _ = has_speech_energy(wav_fp)
+                    except Exception:
+                        has_voice = True
+                        strip_whisper_hallucinations = lambda t: str(t or "").strip()  # noqa: E731
+
+                    if not has_voice:
+                        self._send_json(200, {"ok": True, "engine": "silence-skip", "text": "", "segments": []})
+                        return
+
+                    try:
+                        import mlx_whisper  # type: ignore
+
+                        engine = "mlx-whisper"
+                        res = mlx_whisper.transcribe(
+                            str(wav_fp),
+                            path_or_hf_repo="mlx-community/whisper-small-mlx",
+                            language="zh",
+                            condition_on_previous_text=False,
+                        )
+                        for s in (res or {}).get("segments") or []:
+                            txt = strip_whisper_hallucinations(str(s.get("text") or "").strip())
+                            s_st = float(s.get("start") or 0.0)
+                            s_en = min(wav_dur, float(s.get("end") or 0.0))
+                            if txt and s_st < wav_dur + 0.1 and s_en > s_st:
+                                segments_out.append({
+                                    "start": round(offset_sec + s_st, 2),
+                                    "end": round(offset_sec + s_en, 2),
+                                    "text": txt,
+                                })
+                    except ImportError:
+                        try:
+                            from faster_whisper import WhisperModel  # type: ignore
+
+                            engine = "faster-whisper"
+                            model = WhisperModel("small", device="cpu", compute_type="int8", download_root=str(whisper_cache))
+                            segs, _ = model.transcribe(str(wav_fp), language="zh", vad_filter=True)
+                            for s in segs:
+                                txt = strip_whisper_hallucinations(str(s.text or "").strip())
+                                s_st = float(s.start or 0.0)
+                                s_en = min(wav_dur, float(s.end or 0.0))
+                                if txt and s_st < wav_dur + 0.1 and s_en > s_st:
+                                    segments_out.append({
+                                        "start": round(offset_sec + s_st, 2),
+                                        "end": round(offset_sec + s_en, 2),
+                                        "text": txt,
+                                    })
+                        except ImportError:
+                            engine = "none"
+
+                # Guard against identical Whisper loop hallucinations
+                if len(segments_out) >= 3 and len({s["text"] for s in segments_out}) == 1:
+                    segments_out = []
+
+                if engine == "none":
+                    self._send_json(200, {"ok": False, "engine": "none", "text": "", "segments": []})
+                    return
+                full_text = " ".join(s["text"] for s in segments_out).strip()
+                self._send_json(200, {"ok": True, "engine": engine, "text": full_text, "segments": segments_out})
+            except Exception as exc:
+                self._send_json(200, {"ok": False, "engine": "error", "error": str(exc), "text": "", "segments": []})
+            return
+
+        if route == "/packaging/import-fcpxml":
+            try:
+                if not is_fcp_installed():
+                    self._send_json(404, {"ok": False, "error": "未检测到 Final Cut Pro（仅支持 macOS）"})
+                    return
+                body = self._read_json_body()
+                fcpxml_text = str(body.get("fcpxml") or "").strip()
+                if not fcpxml_text or "<fcpxml" not in fcpxml_text:
+                    self._send_json(400, {"ok": False, "error": "无效的 FCPXML 内容"})
+                    return
+                tmp_dir = Path(tempfile.gettempdir()) / "cosmos_fcp_tmp"
+                tmp_dir.mkdir(parents=True, exist_ok=True)
+                old_xmls = sorted(tmp_dir.glob("packaging_roundtrip_*.fcpxml"), key=lambda p: p.stat().st_mtime, reverse=True)
+                for stale in old_xmls[2:]:
+                    stale.unlink(missing_ok=True)
+                xml_path = tmp_dir / f"packaging_roundtrip_{uuid.uuid4().hex[:8]}.fcpxml"
+                xml_path.write_text(fcpxml_text, encoding="utf-8")
+
+                open_libs = detect_open_fcp_libraries()
+                single_lib_mode = len(open_libs) == 1
+                launch_via = _open_fcpxml_in_fcp(xml_path)
+                if platform.system() == "Darwin":
+                    threading.Thread(
+                        target=_assist_fcp_library_dialog,
+                        args=(single_lib_mode,),
+                        daemon=True,
+                    ).start()
+                self._send_json(200, {
+                    "ok": True,
+                    "launch_via": launch_via,
+                    "xml_path": str(xml_path),
+                    "auto_library": open_libs[0].name if single_lib_mode else "",
+                })
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
+        if route == "/import-fcp-batch":
+            try:
+                body = self._read_json_body()
+                res = import_batch_into_fcp(body.get("items") or [], cfg, event_name=body.get("event_name"))
+                self._send_json(200, res)
+            except PermissionError as exc:
+                self._send_json(403, {"ok": False, "error": str(exc)})
+            except FileNotFoundError as exc:
+                self._send_json(404, {"ok": False, "error": str(exc)})
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "error": str(exc)})
+            return
+
         if route == "/pick-folder":
             if platform.system() != "Darwin":
                 self._send_json(501, {"ok": False, "error": "当前仅 macOS 支持访达弹窗选目录，Windows 请使用拖拽上传或粘贴路径"})
@@ -2741,7 +3811,7 @@ def main() -> None:
     parser.add_argument("--host", default=cfg["host"], help="监听地址（默认 127.0.0.1）")
     parser.add_argument("--port", type=int, default=cfg["port"], help="监听端口（默认 18923）")
     parser.add_argument("--check", action="store_true", help="输出本机 FFmpeg / Whisper 环境自检结果并退出")
-    parser.add_argument("--server", default="", help="可选：主服务端 URL，定期上报本机状态")
+    parser.add_argument("--server", default="", help="可选：主服务端 URL（如 http://nas-ip:8080），定期上报本机状态")
     args = parser.parse_args()
 
     if args.check:
@@ -2752,7 +3822,7 @@ def main() -> None:
         _start_heartbeat_thread(args.server, cfg)
 
     httpd = ThreadingHTTPServer((args.host, args.port), ClientHelperHandler)
-    print(f"[MediaVault Client Helper] 监听 http://{args.host}:{args.port} ({platform.system()})")
+    print(f"[空影 MediaVault Helper] 监听 http://{args.host}:{args.port} ({platform.system()})")
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:

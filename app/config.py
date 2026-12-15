@@ -290,3 +290,42 @@ def is_allowed_local_media_path(abs_path: str, cfg: dict[str, Any] | None = None
                 allowed_roots.append(os.path.realpath(m["nas_prefix"]))
 
     return any(real == ar or real.startswith(ar + os.sep) for ar in allowed_roots)
+
+
+def get_audio_vault_root(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """
+    Resolve local writable Smart Audio Vault root for open-source standalone mode.
+    Priority: VAULT_AUDIO_ROOT env -> audio_plugin.local_root -> <data_dir>/audio_vault.
+    """
+    if cfg is None:
+        cfg = load_config()
+    ap = cfg.get("audio_plugin") or {}
+    env_root = os.environ.get("VAULT_AUDIO_ROOT", "").strip()
+    custom_root = str(ap.get("local_root") or "").strip()
+
+    chosen: Path | None = None
+    for cand_raw in (env_root, custom_root):
+        if cand_raw:
+            cand = Path(cand_raw).expanduser()
+            try:
+                cand.mkdir(parents=True, exist_ok=True)
+                chosen = cand.resolve()
+                break
+            except OSError:
+                continue
+
+    if chosen is None:
+        chosen = (get_data_dir(cfg) / "audio_vault").resolve()
+        chosen.mkdir(parents=True, exist_ok=True)
+
+    writable = bool(chosen.exists() and chosen.is_dir() and os.access(chosen, os.W_OK))
+    return {
+        "path": chosen,
+        "mount_id": "local",
+        "rel_prefix": chosen.name or "audio_vault",
+        "root_label": chosen.name or "智能音频库",
+        "mac_prefix": str(chosen.parent),
+        "default_scope": "all",
+        "multi_channel_enabled": False,
+        "writable": writable,
+    }

@@ -1,0 +1,1470 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light" />
+  <meta name="theme-color" content="#f6f2e9" />
+  <title>空影 · 智能音频库</title>
+  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=2" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=20261213c" />
+  <style>
+    .cn-wide { letter-spacing: 0.12em; }
+    .cn-label { letter-spacing: 0.12em; white-space: nowrap; }
+    .wave-bar-track {
+      position: relative;
+      height: 46px;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      cursor: crosshair;
+      user-select: none;
+      touch-action: none;
+      overflow: visible;
+    }
+    .wave-bar-col {
+      flex: 1;
+      min-width: 1.5px;
+      border-radius: 999px;
+      transition: background-color 0.1s ease;
+      pointer-events: none;
+    }
+    .wave-playhead-needle {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      width: 2px;
+      background: var(--accent-seal);
+      border-radius: 999px;
+      transform: translateX(-50%);
+      pointer-events: none;
+      z-index: 4;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45);
+    }
+    .wave-playhead-needle::before {
+      content: "";
+      position: absolute;
+      top: -3px;
+      left: 50%;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--accent-seal);
+      transform: translateX(-50%);
+    }
+    .wave-skimmer-needle {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: #1f5c4d;
+      transform: translateX(-50%);
+      pointer-events: none;
+      z-index: 5;
+    }
+    .wave-skimmer-tip {
+      position: absolute;
+      top: -21px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1a2420;
+      color: #fff;
+      font-size: 10px;
+      line-height: 1;
+      padding: 3px 6px;
+      border-radius: 5px;
+      white-space: nowrap;
+      pointer-events: none;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+    }
+  </style>
+</head>
+<body x-data="audioVaultApp()" x-init="init()" @keydown.window="handleAudioKey($event)">
+  <div class="ink-backdrop" aria-hidden="true"></div>
+
+  <!-- Single shared audio engine (strictly 1.0x speed, zero pitch warp) -->
+  <audio
+    x-ref="player"
+    preload="none"
+    @loadstart="onLoadStart()"
+    @canplay="bufferingTrackKey = ''"
+    @playing="bufferingTrackKey = ''; isPlaying = true"
+    @waiting="if (currentTrackKey) bufferingTrackKey = currentTrackKey"
+    @timeupdate="onTimeUpdate()"
+    @ended="onTrackEnded()"
+    @loadedmetadata="onLoadedMetadata()"
+    @pause="isPlaying = false; bufferingTrackKey = ''"
+    @play="isPlaying = true"
+    @error="onAudioError()"
+  ></audio>
+
+  <div class="app-shell flex flex-col">
+    <!-- Top Header -->
+    <header class="sticky top-0 z-30 ink-card border-x-0 border-t-0 safe-top-header">
+      <div class="max-w-[1600px] mx-auto px-3 sm:px-6 py-2.5 lg:py-0 lg:h-16 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2.5">
+        <div class="flex items-center gap-2.5 shrink-0">
+          <a href="/" class="w-9 h-9 rounded-lg bg-white border border-black/10 p-1 flex items-center justify-center shadow-sm" title="返回空影主素材库">
+            <img src="/api/branding/logo" onerror="this.src='/static/assets/default-logo.png'" alt="空影 Logo" class="w-full h-full object-contain" />
+          </a>
+          <div class="leading-tight">
+            <h1 class="font-serif-cn text-base sm:text-xl font-bold cn-wide" x-text="(siteName || '空影') + ' · 智能音频库'">空影 · 智能音频库</h1>
+            <div class="text-[11px] opacity-65 cn-wide">本地音乐与音效管理 · 开源曲库检索 · AI 音乐生成独立工作台</div>
+          </div>
+        </div>
+
+        <!-- Primary 3-Section Tabs -->
+        <nav class="flex items-center gap-1.5 bg-[var(--bg-muted)] p-1 rounded-xl border border-[var(--border-subtle)]">
+          <button
+            type="button"
+            @click="switchTab('local')"
+            :class="activeTab === 'local' ? 'seal-btn shadow-sm' : 'hover:bg-black/5 opacity-80'"
+            class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cn-label transition"
+          >
+            📚 本地音频库
+            <span class="font-mono-tech text-[11px] opacity-85 ml-1" x-text="bootStats.total_count ?? 0"></span>
+          </button>
+          <button
+            type="button"
+            @click="switchTab('online')"
+            :class="activeTab === 'online' ? 'seal-btn shadow-sm' : 'hover:bg-black/5 opacity-80'"
+            class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cn-label transition"
+          >
+            🌐 在线开源检索
+          </button>
+          <button
+            type="button"
+            @click="switchTab('ai')"
+            :class="activeTab === 'ai' ? 'seal-btn shadow-sm' : 'hover:bg-black/5 opacity-80'"
+            class="px-3 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cn-label transition"
+          >
+            ✨ AI 音乐生成
+          </button>
+        </nav>
+
+        <!-- Right Utility Controls -->
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0 flex-wrap">
+          <button
+            x-show="multiChannelEnabled"
+            type="button"
+            @click="toggleScopeMode()"
+            :class="scopeMode === 'all' ? 'jade-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+            class="px-2.5 py-1.5 rounded-xl border text-xs font-medium cn-label transition"
+            title="视图筛选"
+          >
+            <span x-text="'🌐 全部音频'"></span>
+          </button>
+
+          <button
+            type="button"
+            @click="handleHelperWake()"
+            class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs cn-label transition hover:border-[var(--accent-jade)]"
+            title="与视频资产库共用 Mac 本机助手（18923）：未安装时点击可一键安装"
+          >
+            <span class="w-2 h-2 rounded-full" :class="macHelperOnline ? 'bg-emerald-500' : 'bg-zinc-400'"></span>
+            <span x-text="macHelperOnline ? '本机助手就绪' : '唤醒/安装本机助手'"></span>
+          </button>
+
+          <button
+            type="button"
+            @click="openImportAudioModal()"
+            class="seal-btn px-3 py-1.5 rounded-xl text-xs font-semibold cn-label shadow-sm"
+          >
+            ＋ 导入本地音频
+          </button>
+
+          <button
+            type="button"
+            @click="showChatDrawer = !showChatDrawer"
+            :class="showChatDrawer ? 'jade-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+            class="px-3 py-1.5 rounded-xl border text-xs font-medium cn-label transition"
+          >
+            ✨ AI 音频助手
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 flex-1 flex flex-col gap-4">
+
+      <!-- ================================================================ -->
+      <!-- TAB 1: LOCAL AUDIO VAULT (Unified Hub for All Calling & FCP)     -->
+      <!-- ================================================================ -->
+      <section x-show="activeTab === 'local'" class="flex flex-col gap-4">
+        <!-- Virtual Source Quick Entrances + Search + Column Density Slider -->
+        <div class="ink-card rounded-2xl p-3.5 flex flex-col gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                @click="selectVirtualSource('')"
+                :class="(filters.sourceOrigin === '' && !filters.favoriteOnly) ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+                class="px-3 py-1.5 rounded-xl border text-xs font-semibold cn-label transition"
+              >
+                全部馆藏 <span class="font-mono-tech opacity-80 ml-0.5" x-text="bootStats.total_count ?? 0"></span>
+              </button>
+              <button
+                type="button"
+                @click="selectVirtualSource('online')"
+                :class="filters.sourceOrigin === 'online' ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+                class="px-3 py-1.5 rounded-xl border text-xs font-semibold cn-label transition"
+                title="自动保留最近下载的 20 条快速入口，超出后自动归入下方标准分类目录"
+              >
+                🌐 最新在线下载 <span class="font-mono-tech opacity-80 ml-0.5" x-text="bootStats.online_count ?? 0"></span>
+              </button>
+              <button
+                type="button"
+                @click="selectVirtualSource('ai')"
+                :class="filters.sourceOrigin === 'ai' ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+                class="px-3 py-1.5 rounded-xl border text-xs font-semibold cn-label transition"
+              >
+                ✨ 最新 AI 生成 <span class="font-mono-tech opacity-80 ml-0.5" x-text="bootStats.ai_count ?? 0"></span>
+              </button>
+              <button
+                type="button"
+                @click="selectVirtualSource('local')"
+                :class="filters.sourceOrigin === 'local' ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+                class="px-3 py-1.5 rounded-xl border text-xs font-semibold cn-label transition"
+              >
+                📥 本地整理归档 <span class="font-mono-tech opacity-80 ml-0.5" x-text="bootStats.local_count ?? 0"></span>
+              </button>
+              <button
+                type="button"
+                @click="toggleFavoriteFilter()"
+                :class="filters.favoriteOnly ? 'jade-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+                class="px-3 py-1.5 rounded-xl border text-xs font-semibold cn-label transition"
+              >
+                ★ 精选收藏 <span class="font-mono-tech opacity-80 ml-0.5" x-text="bootStats.favorite_count ?? 0"></span>
+              </button>
+            </div>
+
+            <!-- Search, Filters & Adaptive Multi-Column Zoom -->
+            <div class="flex items-center gap-2 flex-wrap w-full xl:w-auto">
+              <div class="relative flex-1 sm:w-64">
+                <input
+                  type="search"
+                  x-model="filters.q"
+                  @input.debounce.300ms="filters.page = 1; loadAudioAssets()"
+                  @keydown.enter.prevent="filters.page = 1; loadAudioAssets()"
+                  placeholder="搜中文名、乐器、情绪或剪辑场景（支持语义）..."
+                  class="w-full pl-8 pr-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs focus:outline-none focus:border-[var(--accent-seal)]"
+                />
+                <svg class="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                </svg>
+              </div>
+              <select
+                x-model="filters.bpmFeel"
+                @change="filters.page = 1; loadAudioAssets()"
+                class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs cn-label"
+              >
+                <option value="">全部节奏</option>
+                <option value="慢速">慢速铺底</option>
+                <option value="中速">中速叙事</option>
+                <option value="快速">快速卡点</option>
+              </select>
+              <label class="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] cursor-pointer cn-label">
+                <input type="checkbox" x-model="filters.instrumentalOnly" @change="filters.page = 1; loadAudioAssets()" />
+                <span>纯音乐</span>
+              </label>
+
+              <!-- Draggable Multi-Column Density Slider -->
+              <div class="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs">
+                <span class="opacity-70 cn-label">视图缩放</span>
+                <input
+                  type="range"
+                  min="1"
+                  max="4"
+                  step="1"
+                  :value="gridCols"
+                  @input="setGridCols($event.target.value)"
+                  class="w-20 accent-[var(--accent-seal)] cursor-ew-resize"
+                  title="拖拽缩放每行显示 1 至 4 列音频卡片"
+                />
+                <span class="font-mono-tech text-[11px] font-semibold min-w-[42px] text-center" x-text="gridCols + '列/行'"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Recent Online 20-Item Retention Hint -->
+          <div x-show="filters.sourceOrigin === 'online'" class="px-3 py-1.5 rounded-xl bg-sky-500/10 border border-sky-500/25 text-[11px] text-sky-900 flex items-center justify-between gap-2">
+            <span>🌐 「最新在线下载」仅按最新时间保留最近 20 条作为快速调用入口；超过 20 条的早期下载会自动退出此快速列表，但仍永久保存在下方「10+10 标准分类」与「全部馆藏」中。</span>
+          </div>
+
+          <!-- Music / SFX Switch & 10+10 Standard Taxonomy Pills -->
+          <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <div class="inline-flex rounded-xl border border-[var(--border-subtle)] overflow-hidden text-xs shrink-0">
+              <button
+                type="button"
+                @click="selectKind('')"
+                :class="filters.audioKind === '' ? 'bg-[var(--accent-jade)] text-white' : 'bg-[var(--bg-muted)]'"
+                class="px-3 py-1.5 font-semibold cn-label"
+              >
+                全部
+              </button>
+              <button
+                type="button"
+                @click="selectKind('music')"
+                :class="filters.audioKind === 'music' ? 'bg-[var(--accent-jade)] text-white' : 'bg-[var(--bg-muted)]'"
+                class="px-3 py-1.5 font-semibold cn-label"
+              >
+                🎵 音乐 (<span x-text="bootStats.music_count ?? 0"></span>)
+              </button>
+              <button
+                type="button"
+                @click="selectKind('sfx')"
+                :class="filters.audioKind === 'sfx' ? 'bg-[var(--accent-jade)] text-white' : 'bg-[var(--bg-muted)]'"
+                class="px-3 py-1.5 font-semibold cn-label"
+              >
+                🔊 音效 (<span x-text="bootStats.sfx_count ?? 0"></span>)
+              </button>
+            </div>
+
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <button
+                x-show="filters.category !== ''"
+                type="button"
+                @click="filters.category = ''; filters.page = 1; loadAudioAssets()"
+                class="px-2.5 py-1 rounded-lg border border-[var(--accent-seal)] text-[var(--accent-seal)] text-xs font-medium cn-label"
+              >
+                ✕ 清除分类
+              </button>
+              <template x-for="cat in visibleCategories" :key="cat.kind + ':' + cat.name">
+                <button
+                  type="button"
+                  @click="toggleCategoryFilter(cat.kind, cat.name)"
+                  :class="(filters.category === cat.name && (!filters.audioKind || filters.audioKind === cat.kind)) ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'"
+                  class="px-2.5 py-1 rounded-lg border text-xs font-medium transition flex items-center gap-1 cn-label"
+                >
+                  <span x-text="cat.kind === 'music' ? '🎵' : '🔊'"></span>
+                  <span x-text="cat.name"></span>
+                  <span class="font-mono-tech text-[10px] opacity-75" x-text="cat.count"></span>
+                </button>
+              </template>
+            </div>
+          </div>
+
+          <!-- Batch Selection Bar -->
+          <div x-show="selectedIds.length > 0" class="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)]">
+            <div class="text-xs font-medium cn-wide">
+              已勾选 <span class="font-mono-tech font-bold text-[var(--accent-seal)]" x-text="selectedIds.length"></span> 条音频（支持零拷贝批量直导 Final Cut Pro「音频资产」事件）
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" @click="batchImportFcp()" class="seal-btn px-3 py-1.5 rounded-xl text-xs font-semibold cn-label">
+                ⚡ 批量导入 Final Cut Pro
+              </button>
+              <button type="button" @click="selectedIds = []" class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] text-xs cn-label">
+                取消选择
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Audio Asset Cards List / Adaptive Multi-Column Grid -->
+        <div x-show="loadingLocal" class="ink-card rounded-2xl p-8 text-center text-sm opacity-70 cn-wide">
+          正在检索智能音频库...
+        </div>
+
+        <div x-show="!loadingLocal && audioItems.length === 0" class="ink-card rounded-2xl p-10 text-center flex flex-col items-center gap-2">
+          <div class="text-base font-semibold cn-wide">当前筛选条件下暂无音频素材</div>
+          <div class="text-xs opacity-65 cn-wide">可点击「导入本地音频」、去「在线开源检索」下载，或使用「AI 音乐生成」创作新配乐</div>
+        </div>
+
+        <div x-show="!loadingLocal && audioItems.length > 0" :class="audioGridClass()">
+          <template x-for="item in audioItems" :key="item.id">
+            <article
+              :class="[
+                highlightAudioId === item.id ? 'ring-2 ring-[var(--accent-seal)]' : '',
+                gridCols === 1 ? 'lg:flex-row lg:items-center p-3 sm:p-4' : 'flex-col p-3.5 justify-between'
+              ]"
+              class="ink-card rounded-2xl flex flex-col gap-3 transition min-w-0"
+            >
+              <!-- Left/Top: Checkbox + Play/Pause + Title & Meta -->
+              <div :class="gridCols === 1 ? 'lg:w-[33%] shrink-0' : 'w-full'" class="flex items-start sm:items-center gap-2.5 min-w-0">
+                <input
+                  type="checkbox"
+                  :value="item.id"
+                  :checked="selectedIds.includes(item.id)"
+                  @change="toggleSelect(item.id)"
+                  class="mt-2 sm:mt-0 rounded shrink-0"
+                />
+
+                <button
+                  type="button"
+                  @click="togglePlay(item, 'local')"
+                  :class="currentTrackKey === trackKey(item, 'local') && isPlaying ? 'seal-btn' : 'jade-btn'"
+                  class="w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-sm transition"
+                  :title="currentTrackKey === trackKey(item, 'local') && isPlaying ? '暂停播放' : '点击 1.0x 原速试听'"
+                >
+                  <span x-text="currentTrackKey === trackKey(item, 'local') && isPlaying ? '❚❚' : '▶'" class="text-xs"></span>
+                </button>
+
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <h3 class="font-semibold text-sm truncate cn-wide" :title="item.title_cn" x-text="item.title_cn"></h3>
+                    <span class="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-[var(--bg-muted)] border border-[var(--border-subtle)] cn-label" x-text="item.category"></span>
+                    <span
+                      class="px-1.5 py-0.5 rounded-md text-[10px] font-medium cn-label"
+                      :class="(item.source_origin === 'online' || item.source_origin === 'online_archived') ? 'bg-sky-500/15 text-sky-700' : (item.source_origin === 'ai' ? 'bg-amber-500/15 text-amber-700' : 'bg-black/5 opacity-75')"
+                      x-text="originLabel(item.source_origin)"
+                    ></span>
+                  </div>
+                  <div class="flex items-center gap-1.5 mt-1 text-[11px] opacity-70 flex-wrap">
+                    <span class="font-mono-tech" x-text="formatDuration(item.duration)"></span>
+                    <span x-show="item.mood" x-text="'· ' + item.mood"></span>
+                    <span x-text="'· ' + item.bpm_feel"></span>
+                    <span x-show="gridCols === 1 && item.original_filename && item.original_filename !== item.filename" class="truncate max-w-[170px]" :title="'原名: ' + item.original_filename" x-text="'· 原: ' + item.original_filename"></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Middle: Interactive 96-bin Waveform with Hover/Drag Skimmer + I/O Marks -->
+              <div class="flex-1 min-w-0 flex flex-col gap-1">
+                <div
+                  class="wave-bar-track rounded-xl px-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)]"
+                  @pointerenter="onWaveHover($event, item, 'local')"
+                  @pointermove="onWaveHover($event, item, 'local')"
+                  @pointerleave="onWaveLeave('local', item)"
+                  @pointerdown="onWavePointerDown($event, item, 'local')"
+                  title="鼠标悬浮/拖拽擦写指针精准定位，点击或松手即从该位置 1.0x 原速试听；按 I / O 打区间点，按 X 清除"
+                >
+                  <!-- Saved I/O mark overlays -->
+                  <template x-for="(mk, mIdx) in (item.marks || [])" :key="mIdx">
+                    <div
+                      class="absolute top-0 bottom-0 bg-[var(--accent-seal)]/20 border-x border-[var(--accent-seal)] pointer-events-none"
+                      :style="`left: ${markPct(mk.in, item.duration)}%; width: ${Math.max(1, markPct(mk.out - mk.in, item.duration))}%;`"
+                    ></div>
+                  </template>
+                  <!-- Pending In point marker -->
+                  <template x-if="currentTrackKey === trackKey(item, 'local') && pendingMarkIn !== null">
+                    <div
+                      class="absolute top-0 bottom-0 w-0.5 bg-[var(--accent-seal)] pointer-events-none z-10"
+                      :style="{ left: markPct(pendingMarkIn || 0, item.duration) + '%' }"
+                    ></div>
+                  </template>
+                  <!-- Active Playhead Needle -->
+                  <template x-if="currentTrackKey === trackKey(item, 'local')">
+                    <div
+                      class="wave-playhead-needle"
+                      :style="{ left: playheadPct(item, 'local') + '%' }"
+                    ></div>
+                  </template>
+                  <!-- Hover / Drag Skimmer Needle + Live Time (isolated to hovered card only) -->
+                  <template x-if="skimmer.key === trackKey(item, 'local')">
+                    <div
+                      class="wave-skimmer-needle"
+                      :style="{ left: (skimmer.ratio * 100).toFixed(2) + '%' }"
+                    >
+                      <span class="wave-skimmer-tip font-mono-tech" x-text="formatDuration(skimmer.timeSec)"></span>
+                    </div>
+                  </template>
+                  <!-- 96 waveform bars -->
+                  <template x-for="(pk, bIdx) in normalizedPeaks(item, 'local')" :key="bIdx">
+                    <div
+                      class="wave-bar-col"
+                      :style="`height: ${Math.round(Math.max(12, pk * 88))}%; background-color: ${isBarPlayed(item, bIdx, 'local') ? 'var(--accent-seal)' : 'rgba(52, 94, 80, 0.42)'};`"
+                    ></div>
+                  </template>
+                </div>
+
+                <!-- Sub-row: Summary + Playback Time & I/O Controls -->
+                <div class="flex items-center justify-between gap-2 text-[11px] opacity-75">
+                  <span class="truncate" x-text="item.summary || item.filename"></span>
+                  <div class="flex items-center gap-1 shrink-0 font-mono-tech">
+                    <span x-show="currentTrackKey === trackKey(item, 'local')" x-text="formatDuration(currentTime) + ' / ' + formatDuration(item.duration)"></span>
+                    <button
+                      x-show="currentTrackKey === trackKey(item, 'local')"
+                      type="button"
+                      @click="markInForActive()"
+                      class="px-1.5 py-0.5 rounded bg-black/10 hover:bg-[var(--accent-seal)] hover:text-white transition"
+                      title="设入点 (快捷键 I)"
+                    >I</button>
+                    <button
+                      x-show="currentTrackKey === trackKey(item, 'local')"
+                      type="button"
+                      @click="markOutForActive()"
+                      class="px-1.5 py-0.5 rounded bg-black/10 hover:bg-[var(--accent-seal)] hover:text-white transition"
+                      title="设出点并保存到 FCP 区间 (快捷键 O)"
+                    >O</button>
+                    <button
+                      x-show="(item.marks || []).length > 0"
+                      type="button"
+                      @click="clearMarks(item)"
+                      class="px-1.5 py-0.5 rounded bg-black/10 hover:text-red-500 transition"
+                      title="清除区间打点 (快捷键 X)"
+                    >清选段(<span x-text="item.marks.length"></span>)</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right/Bottom: Actions -->
+              <div :class="gridCols === 1 ? 'justify-end' : 'justify-between pt-2 border-t border-[var(--border-subtle)]'" class="flex items-center gap-1.5 shrink-0 flex-wrap">
+                <div class="flex items-center gap-1.5">
+                  <button
+                    x-show="multiChannelEnabled"
+                    type="button"
+                    @click="cycleScope(item)"
+                    class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[11px] cn-label"
+                    x-show="multiChannelEnabled" title="频道视角"
+                    x-text="scopeLabel(item.scopes)"
+                  ></button>
+
+                  <button
+                    type="button"
+                    @click="toggleFavorite(item)"
+                    :class="item.is_favorite ? 'text-amber-500 border-amber-400/50 bg-amber-500/10' : 'opacity-60 border-[var(--border-subtle)] bg-[var(--bg-muted)]'"
+                    class="px-2 py-1 rounded-lg border text-xs transition"
+                    title="收藏 / 取消收藏"
+                  >★</button>
+
+                  <button
+                    type="button"
+                    @click="openEditModal(item)"
+                    class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--border-strong)] text-xs cn-label"
+                    title="修改简体中文名、标准分类或删除"
+                  >编辑</button>
+                </div>
+
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    @click="revealInFinder(item)"
+                    class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--border-strong)] text-xs font-medium cn-label"
+                    title="在 Mac 访达中定位原文件"
+                  >📂 访达</button>
+
+                  <button
+                    type="button"
+                    @click="importToFcp(item)"
+                    class="seal-btn px-2.5 py-1 rounded-lg text-xs font-semibold cn-label shadow-sm"
+                    title="零拷贝导入 Final Cut Pro「音频资产」事件"
+                  >⚡ 导入 FCP</button>
+                </div>
+              </div>
+            </article>
+          </template>
+        </div>
+
+        <!-- Pagination -->
+        <div x-show="localTotal > filters.pageSize" class="flex items-center justify-center gap-3 pt-1">
+          <button
+            type="button"
+            :disabled="filters.page <= 1"
+            @click="filters.page--; loadAudioAssets()"
+            class="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs disabled:opacity-40 cn-label"
+          >上一页</button>
+          <span class="text-xs font-mono-tech opacity-75" x-text="`第 ${filters.page} / ${Math.max(1, Math.ceil(localTotal / filters.pageSize))} 页（共 ${localTotal} 条）`"></span>
+          <button
+            type="button"
+            :disabled="filters.page >= Math.ceil(localTotal / filters.pageSize)"
+            @click="filters.page++; loadAudioAssets()"
+            class="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs disabled:opacity-40 cn-label"
+          >下一页</button>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- TAB 2: ONLINE OPEN-SOURCE SEARCH (CN-first, Waveforms, 5/page)   -->
+      <!-- ================================================================ -->
+      <section x-show="activeTab === 'online'" class="flex flex-col gap-4">
+        <div class="ink-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
+          <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+            <input
+              type="search"
+              x-model="onlineQuery"
+              @keydown.enter.prevent="searchOnline()"
+              placeholder="输入中文直接搜全网开源曲库（如：古风竹林风声、清脆水滴弹出、转场嗖声、温暖木吉他）..."
+              class="flex-1 px-4 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-sm focus:outline-none focus:border-[var(--accent-seal)]"
+            />
+            <select x-model="onlineKind" class="px-3 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs cn-label">
+              <option value="">全部音频</option>
+              <option value="sfx">优先音效</option>
+              <option value="music">优先音乐</option>
+            </select>
+            <button
+              type="button"
+              @click="searchOnline()"
+              :disabled="onlineLoading"
+              class="seal-btn px-5 py-2.5 rounded-xl text-sm font-semibold cn-label disabled:opacity-50"
+            >
+              <span x-text="onlineLoading ? '检索与译名中...' : '🔍 翻译并检索开源库'"></span>
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 flex-wrap text-xs">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="opacity-65 cn-wide">快捷热词：</span>
+              <template x-for="kw in ['古风竹林风声', '清脆水滴弹出', '转场嗖声', '毛笔翻书', '温暖钢琴治愈', '钟声禅意']" :key="kw">
+                <button type="button" @click="onlineQuery = kw; searchOnline()" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)] hover:border-[var(--accent-seal)] cn-label" x-text="kw"></button>
+              </template>
+            </div>
+
+            <!-- Shared View Scaling Slider on Online Search Tab -->
+            <div class="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs">
+              <span class="opacity-70 cn-label">视图缩放</span>
+              <input
+                type="range"
+                min="1"
+                max="4"
+                step="1"
+                :value="gridCols"
+                @input="setGridCols($event.target.value)"
+                class="w-20 accent-[var(--accent-seal)] cursor-ew-resize"
+                title="拖拽缩放每行显示 1 至 4 列音频卡片"
+              />
+              <span class="font-mono-tech text-[11px] font-semibold min-w-[42px] text-center" x-text="gridCols + '列/行'"></span>
+            </div>
+          </div>
+
+          <!-- Source & Proxy Notice + Translated Keywords -->
+          <div class="pt-2 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px] opacity-75">
+            <span>
+              🌐 检索源：<strong class="font-semibold">Openverse · Wikimedia Commons</strong>（及可选 Freesound / Jamendo）国际开源免版权曲库；上述海外曲库暂无国内镜像源，中国大陆网络环境建议开启系统或路由器网络代理访问。每页精选展示 5 条以加速波形加载。
+            </span>
+            <template x-if="onlineExpandedQueries.length > 0">
+              <span class="font-mono-tech shrink-0" x-text="'AI 英文检索词: ' + onlineExpandedQueries.join(' | ')"></span>
+            </template>
+          </div>
+        </div>
+
+        <div x-show="onlineResults.length === 0 && !onlineLoading" class="ink-card rounded-2xl p-10 text-center text-sm opacity-70 cn-wide">
+          输入中文关键词即可自动翻译、生成简体中文标题并展示波形图。下载时实时显示百分比进度，入库后自动同步到「本地音频库 → 最新在线下载（保留近 20 条）」。
+        </div>
+
+        <!-- 5 Results Per Page Grid -->
+        <div x-show="pagedOnlineResults.length > 0" :class="audioGridClass()">
+          <template x-for="item in pagedOnlineResults" :key="item.provider + ':' + item.online_id">
+            <div
+              :class="gridCols === 1 ? 'lg:flex-row lg:items-center p-3.5 sm:p-4' : 'flex-col p-3.5 justify-between'"
+              class="ink-card rounded-2xl flex flex-col gap-3 min-w-0"
+            >
+              <!-- Left/Top: Play + CN Title + Small EN Original Suffix -->
+              <div :class="gridCols === 1 ? 'lg:w-[34%] shrink-0' : 'w-full'" class="flex items-start sm:items-center gap-2.5 min-w-0">
+                <button
+                  type="button"
+                  @click="togglePlay(item, 'online')"
+                  :class="[
+                    currentTrackKey === trackKey(item, 'online') && isPlaying ? 'seal-btn' : 'jade-btn',
+                    bufferingTrackKey === trackKey(item, 'online') ? 'animate-pulse' : ''
+                  ]"
+                  class="w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-sm transition"
+                  :title="bufferingTrackKey === trackKey(item, 'online') ? '正在缓冲音频流...' : (currentTrackKey === trackKey(item, 'online') && isPlaying ? '暂停试听' : '点击 1.0x 原速试听')"
+                >
+                  <span x-text="bufferingTrackKey === trackKey(item, 'online') ? '···' : (currentTrackKey === trackKey(item, 'online') && isPlaying ? '❚❚' : '▶')" class="text-xs"></span>
+                </button>
+
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[var(--accent-jade)]/15 text-[var(--accent-jade)] shrink-0" x-text="item.provider_label"></span>
+                    <h4 class="font-semibold text-sm truncate cn-wide" :title="item.title_cn || item.title" x-text="item.title_cn || item.title"></h4>
+                    <span class="text-[11px] opacity-55 truncate max-w-[180px]" :title="'原英文标题: ' + (item.title_en || item.title)" x-text="'(' + (item.title_en || item.title) + ')'"></span>
+                  </div>
+                  <div class="flex items-center gap-2 mt-1 text-[11px] opacity-65 flex-wrap">
+                    <span class="font-mono-tech" x-show="item.duration > 0" x-text="formatDuration(item.duration)"></span>
+                    <span class="px-1.5 py-0.5 rounded bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[10px]" x-text="item.license"></span>
+                    <span class="truncate max-w-[160px]" x-text="'作者: ' + (item.creator || '开源创作者')"></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Middle: Interactive Waveform Skimmer -->
+              <div class="flex-1 min-w-0 flex flex-col gap-1">
+                <div
+                  class="wave-bar-track rounded-xl px-2 bg-[var(--bg-muted)] border border-[var(--border-subtle)]"
+                  @pointerenter="onWaveHover($event, item, 'online')"
+                  @pointermove="onWaveHover($event, item, 'online')"
+                  @pointerleave="onWaveLeave('online', item)"
+                  @pointerdown="onWavePointerDown($event, item, 'online')"
+                  title="鼠标悬浮/拖拽擦写指针定位波形突起位置，点击 1.0x 原速试听"
+                >
+                  <template x-if="currentTrackKey === trackKey(item, 'online')">
+                    <div
+                      class="wave-playhead-needle"
+                      :style="{ left: playheadPct(item, 'online') + '%' }"
+                    ></div>
+                  </template>
+                  <template x-if="skimmer.key === trackKey(item, 'online')">
+                    <div
+                      class="wave-skimmer-needle"
+                      :style="{ left: (skimmer.ratio * 100).toFixed(2) + '%' }"
+                    >
+                      <span class="wave-skimmer-tip font-mono-tech" x-text="formatDuration(skimmer.timeSec)"></span>
+                    </div>
+                  </template>
+                  <template x-for="(pk, bIdx) in normalizedPeaks(item, 'online')" :key="bIdx">
+                    <div
+                      class="wave-bar-col"
+                      :style="`height: ${Math.round(Math.max(12, pk * 88))}%; background-color: ${isBarPlayed(item, bIdx, 'online') ? 'var(--accent-seal)' : 'rgba(52, 94, 80, 0.42)'};`"
+                    ></div>
+                  </template>
+                </div>
+                <div class="flex items-center justify-between text-[11px] opacity-70 font-mono-tech">
+                  <span x-text="item.waveform_url ? '实测波形 · 支持指针擦写试听' : '实时试听波形 · 拖拽指针跳段'"></span>
+                  <span x-show="currentTrackKey === trackKey(item, 'online')" x-text="formatDuration(currentTime) + ' / ' + formatDuration(item.duration)"></span>
+                </div>
+              </div>
+
+              <!-- Right/Bottom: Progress Bar + Cancel or Archive Button -->
+              <div :class="gridCols === 1 ? 'justify-end lg:min-w-[230px]' : 'justify-between pt-2 border-t border-[var(--border-subtle)] w-full'" class="flex items-center gap-2 shrink-0 flex-wrap">
+                <template x-if="getOnlineJob(item) && getOnlineJob(item).status === 'running'">
+                  <div class="w-full sm:w-[230px] flex flex-col gap-1">
+                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                      <span class="truncate font-medium text-[var(--accent-seal)]" x-text="getOnlineJob(item).stage_label"></span>
+                      <div class="flex items-center gap-1.5 shrink-0">
+                        <span class="font-mono-tech font-bold" x-text="getOnlineJob(item).percent + '%'"></span>
+                        <button
+                          type="button"
+                          @click="cancelOnlineDownload(item)"
+                          class="px-1.5 py-0.5 rounded bg-red-500/15 text-red-700 hover:bg-red-500 hover:text-white text-[10px] font-semibold transition"
+                          title="中断本次下载并释放临时缓存"
+                        >✕ 中断</button>
+                      </div>
+                    </div>
+                    <div class="w-full h-2 rounded-full bg-black/15 overflow-hidden">
+                      <div
+                        class="h-full rounded-full bg-[var(--accent-seal)] transition-all duration-200"
+                        :style="`width: ${Math.max(4, Math.min(100, getOnlineJob(item).percent))}%`"
+                      ></div>
+                    </div>
+                  </div>
+                </template>
+
+                <template x-if="!(getOnlineJob(item) && getOnlineJob(item).status === 'running')">
+                  <div class="flex items-center gap-2 w-full justify-end">
+                    <button
+                      x-show="!item.already_in_vault"
+                      type="button"
+                      @click="downloadOnlineItem(item)"
+                      class="seal-btn px-3.5 py-2 rounded-xl text-xs font-semibold cn-label shadow-sm"
+                    >
+                      ⬇️ 下载并登记到本地库
+                    </button>
+
+                    <button
+                      x-show="item.already_in_vault"
+                      type="button"
+                      @click="jumpToLocalOnline(item.vault_audio_id)"
+                      class="jade-btn px-3.5 py-2 rounded-xl text-xs font-semibold cn-label shadow-sm"
+                    >
+                      ✓ 已入库 · 去本地库使用
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <!-- 5-Per-Page Pagination Bar -->
+        <div x-show="onlineResults.length > onlinePageSize" class="flex items-center justify-center gap-3 pt-1">
+          <button
+            type="button"
+            :disabled="onlinePage <= 1"
+            @click="setOnlinePage(onlinePage - 1)"
+            class="px-3.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs disabled:opacity-40 cn-label"
+          >上一页</button>
+          <span class="text-xs font-mono-tech opacity-75" x-text="`第 ${onlinePage} / ${onlineTotalPages} 页（每页 5 条 · 共 ${onlineResults.length} 条候选）`"></span>
+          <button
+            type="button"
+            :disabled="onlinePage >= onlineTotalPages"
+            @click="setOnlinePage(onlinePage + 1)"
+            class="px-3.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs disabled:opacity-40 cn-label"
+          >下一页</button>
+        </div>
+      </section>
+
+      <!-- ================================================================ -->
+      <!-- TAB 3: AI MUSIC STUDIO (3-Container Workflow)                    -->
+      <!--   [1] Optional Global Script Sync   [2] Studio Dialogue Composer -->
+      <!--   [3] Full-Width Waveform Preview, Download & Commit to Vault    -->
+      <!-- ================================================================ -->
+      <section x-show="activeTab === 'ai'" class="flex flex-col gap-4">
+        <!-- Upper Row: 2-Column 5:7 Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+
+          <!-- CONTAINER 1: Global Script Reference (Optional) -->
+          <div class="lg:col-span-5 ink-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="seal-badge px-2 py-0.5 text-[11px]">①</span>
+                  <h2 class="font-serif-cn text-base font-bold cn-wide">全局逐字稿参考</h2>
+                  <span class="px-2 py-0.5 rounded-full bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[10px] opacity-75">可选 · 留空可直接去右侧创作</span>
+                </div>
+                <p class="text-[11px] opacity-65 mt-1 leading-relaxed">先在此上传并同步整期视频逐字稿，让 AI 全局消化风格后再去右侧按段落精准谱曲；无需参考时可留空。</p>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+              <input
+                type="file"
+                accept=".txt,.md,.srt,.vtt"
+                x-ref="scriptFileInput"
+                @change="onScriptFilePicked($event)"
+                class="hidden"
+              />
+              <button
+                type="button"
+                @click="$refs.scriptFileInput.click()"
+                :disabled="scriptPlanning"
+                class="px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-jade)] text-xs font-semibold cn-label transition disabled:opacity-50"
+              >
+                📄 上传逐字稿 (.txt/.md/.srt)
+              </button>
+              <button
+                type="button"
+                @click="syncScriptReference()"
+                :disabled="scriptPlanning"
+                class="seal-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold cn-label disabled:opacity-50 shadow-sm"
+              >
+                <span x-text="scriptPlanning ? '⏳ 正在消化全文...' : '📥 同步逐字稿参考'"></span>
+              </button>
+              <button
+                x-show="scriptText.trim().length > 0 || scriptSyncState.status !== 'idle'"
+                type="button"
+                @click="clearScriptReference()"
+                class="ml-auto px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[11px] cn-label"
+              >
+                清空
+              </button>
+            </div>
+
+            <textarea
+              x-model="scriptText"
+              rows="8"
+              placeholder="在这里粘贴整篇视频逐字稿（支持 .txt / .md / .srt 上传自动去时间轴）...&#10;&#10;若本次不需要绑定视频文案，保留此处为空，直接在右侧对话窗口描述风格即可生成。"
+              class="w-full flex-1 min-h-[180px] p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs leading-relaxed focus:outline-none focus:border-[var(--accent-seal)]"
+            ></textarea>
+
+            <!-- Script Digest Confirmation & Anchor Chips -->
+            <div
+              x-show="scriptSyncState.status !== 'idle'"
+              :class="{
+                'bg-amber-500/10 border-amber-500/35 text-amber-900': scriptSyncState.status === 'syncing',
+                'bg-emerald-500/10 border-emerald-500/35 text-emerald-950': scriptSyncState.status === 'synced',
+                'bg-red-500/10 border-red-500/35 text-red-800': scriptSyncState.status === 'error'
+              }"
+              class="p-3 rounded-xl border text-xs flex flex-col gap-2"
+            >
+              <div class="flex items-start gap-1.5 font-medium leading-relaxed">
+                <span x-show="scriptSyncState.status === 'syncing'">⏳</span>
+                <span x-show="scriptSyncState.status === 'synced'">✅</span>
+                <span x-show="scriptSyncState.status === 'error'">⚠️</span>
+                <span x-text="scriptSyncState.message"></span>
+              </div>
+
+              <div x-show="scriptPlan.global_tone" class="p-2 rounded-lg bg-white/75 border border-emerald-500/20 text-[11px] leading-relaxed">
+                <span class="font-semibold text-[var(--accent-jade)]">全片基调摘要：</span>
+                <span x-text="scriptPlan.global_tone"></span>
+              </div>
+
+              <div x-show="studioSectionAnchors.length > 0" class="flex flex-col gap-1.5">
+                <div class="text-[10px] opacity-75">点击下方提炼段落，一键填入右侧输入框开始谱曲：</div>
+                <div class="flex flex-wrap gap-1.5">
+                  <template x-for="(anc, aIdx) in studioSectionAnchors" :key="aIdx">
+                    <button
+                      type="button"
+                      @click="applyStudioAnchor(anc)"
+                      class="px-2.5 py-1 rounded-lg bg-white/85 border border-emerald-600/25 hover:border-[var(--accent-seal)] text-[11px] font-medium transition text-left"
+                      :title="anc.excerpt"
+                      x-text="'🎬 ' + anc.label"
+                    ></button>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CONTAINER 2: AI Music Composition Dialogue Window -->
+          <div class="lg:col-span-7 ink-card rounded-2xl p-4 sm:p-5 flex flex-col min-h-[460px] lg:h-[540px]">
+            <div class="pb-3 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="seal-badge px-2 py-0.5 text-[11px]">②</span>
+                  <h2 class="font-serif-cn text-base font-bold cn-wide">AI 谱曲创作对话（Google Lyria 3.5）</h2>
+                </div>
+                <div class="text-[11px] opacity-65 mt-0.5">在此细说具体时间段、对应哪段文案或曲风乐器需求，生成版本立即送入下方波形台</div>
+              </div>
+
+              <div class="flex items-center gap-2 shrink-0">
+                <span
+                  :class="scriptPlan.global_tone ? 'bg-emerald-500/15 text-emerald-800 border-emerald-500/30' : 'bg-[var(--bg-muted)] opacity-80 border-[var(--border-subtle)]'"
+                  class="px-2.5 py-1 rounded-full border text-[11px] font-medium cn-label"
+                  x-text="scriptPlan.global_tone ? '🟢 已挂载全局逐字稿风格' : '⚪ 自由创作模式'"
+                ></span>
+                <button
+                  x-show="studioMessages.length > 0"
+                  type="button"
+                  @click="clearStudioChat()"
+                  class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[11px] cn-label"
+                >
+                  清空对话
+                </button>
+              </div>
+            </div>
+
+            <!-- Conversation Feed -->
+            <div class="flex-1 overflow-y-auto py-3.5 pr-1 flex flex-col gap-3" x-ref="studioScroll">
+              <template x-if="studioMessages.length === 0">
+                <div class="my-auto mx-auto max-w-lg text-xs opacity-75 leading-relaxed bg-[var(--bg-muted)]/80 border border-[var(--border-subtle)] p-4 rounded-2xl flex flex-col gap-2">
+                  <div class="font-semibold text-sm cn-wide">🎙️ 向专属作曲导演下达具体音乐需求</div>
+                  <div x-show="scriptPlan.global_tone" class="text-emerald-800 font-medium">
+                    ✓ 我已消化左侧全篇逐字稿，现在请告诉我需要为哪一段文案或哪个时间节点谱曲：
+                  </div>
+                  <div x-show="!scriptPlan.global_tone">
+                    • 若需要全片统一调性，可先在左侧上传并同步逐字稿；<br />
+                    • 若直接自由生曲，也可不填左侧，直接在这里告诉我：
+                  </div>
+                  <div class="bg-white/60 rounded-xl p-2.5 leading-relaxed">
+                    • 「结合逐字稿开头 00:00 到 00:35 引子部分，生成一段空灵古琴加竹林风声铺底」<br />
+                    • 「对应中段转折写字镜头，节拍稍紧凑一点，加入大提琴和轻微点鼓」<br />
+                    • 「把刚才 Take #1 的节奏放慢一些，去掉鼓点更治愈」
+                  </div>
+                </div>
+              </template>
+
+              <template x-for="(msg, mIdx) in studioMessages" :key="mIdx">
+                <div
+                  :class="msg.role === 'user' ? 'self-end bg-[var(--accent-seal)] text-white max-w-[84%]' : 'self-start bg-[var(--bg-muted)] border border-[var(--border-subtle)] max-w-[92%]'"
+                  class="rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed"
+                >
+                  <div class="whitespace-pre-wrap" x-text="msg.content"></div>
+                  <div
+                    x-show="msg.takeNo > 0"
+                    class="mt-2 pt-1.5 border-t border-black/10 flex items-center gap-1.5 text-[11px] font-semibold text-[var(--accent-jade)]"
+                  >
+                    <span>🎵</span>
+                    <span x-text="`已生成 Take #${msg.takeNo}「${msg.draftTitle}」，请前往下方波形台试听与入库`"></span>
+                  </div>
+                </div>
+              </template>
+            </div>
+
+            <!-- Compose Input Bar -->
+            <form @submit.prevent="sendStudioCompose()" class="pt-3 border-t border-[var(--border-subtle)] flex flex-col gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="text-[11px] opacity-65">快捷指令：</span>
+                  <template x-for="preset in ['片头空灵引子（00:00-00:30）', '舒缓书写铺底配乐', '中段情绪递进转折', '结尾留白治愈收束']" :key="preset">
+                    <button
+                      type="button"
+                      @click="studioInput = preset; $refs.studioInputEl.focus()"
+                      class="px-2 py-0.5 rounded-md bg-[var(--bg-muted)] border border-[var(--border-subtle)] hover:border-[var(--accent-seal)] text-[11px]"
+                      x-text="preset"
+                    ></button>
+                  </template>
+                </div>
+
+                <div class="flex items-center gap-2 shrink-0">
+                  <select x-model="studioDurationMode" class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs">
+                    <option value="clip_30s">30 秒片段</option>
+                    <option value="full_song">完整长曲</option>
+                  </select>
+                  <label class="inline-flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" x-model="studioInstrumental" />
+                    <span>纯音乐</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="flex items-stretch gap-2">
+                <textarea
+                  x-ref="studioInputEl"
+                  x-model="studioInput"
+                  :disabled="studioBusy"
+                  @keydown.enter.exact.prevent="sendStudioCompose()"
+                  rows="2"
+                  placeholder="输入具体需求（时间段 / 属于逐字稿哪一段 / 乐器风格 / 对上一版的修改意见），按 Enter 立即创作..."
+                  class="flex-1 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs leading-relaxed focus:outline-none focus:border-[var(--accent-seal)] resize-none"
+                ></textarea>
+                <button
+                  type="submit"
+                  :disabled="studioBusy || !studioInput.trim()"
+                  class="seal-btn px-4 py-2 rounded-xl text-xs font-semibold cn-label disabled:opacity-50 shrink-0 shadow-sm"
+                >
+                  <span x-text="studioBusy ? '⏳ Lyria 谱曲中...' : '✨ 生成音乐'"></span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- CONTAINER 3: Full-Width Generated Music Preview & Audition Waveform Dock -->
+        <div class="ink-card rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[var(--border-subtle)]">
+            <div class="flex items-center gap-2">
+              <span class="seal-badge px-2 py-0.5 text-[11px]">③</span>
+              <h2 class="font-serif-cn text-base font-bold cn-wide">生成试听与甄选波形台</h2>
+              <span class="px-2 py-0.5 rounded-full bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[11px] font-mono-tech" x-text="`共 ${studioTakes.length} 版试听样本`"></span>
+            </div>
+            <div class="text-[11px] opacity-70 cn-wide">
+              先在波形上悬停/拖拽 1.0x 原速试听，不满意可直接在上方提修改意见重生成；满意的点击「存入本地库」或直接「下载到本地」
+            </div>
+          </div>
+
+          <div x-show="studioTakes.length === 0" class="py-10 px-4 rounded-2xl border-2 border-dashed border-[var(--border-subtle)] text-center flex flex-col items-center gap-1.5">
+            <div class="text-sm font-semibold opacity-75 cn-wide">暂无生成的试听样本</div>
+            <div class="text-xs opacity-60">在上方对话窗口描述想要的时间段或风格并点击「生成音乐」，生成的波形会立刻铺展在这里</div>
+          </div>
+
+          <div x-show="studioTakes.length > 0" class="flex flex-col gap-3">
+            <template x-for="take in studioTakes" :key="take.draft_id">
+              <article class="p-3.5 sm:p-4 rounded-2xl bg-[var(--bg-muted)]/60 border border-[var(--border-subtle)] flex flex-col gap-2.5">
+                <!-- Top Meta + Inline Editable Title & Category -->
+                <div class="flex flex-wrap items-center justify-between gap-2.5">
+                  <div class="flex items-center gap-2.5 flex-wrap flex-1 min-w-0">
+                    <span class="seal-badge px-2 py-0.5 text-[11px] font-mono-tech shrink-0" x-text="'Take #' + take.takeNo"></span>
+
+                    <button
+                      type="button"
+                      @click="togglePlay(take, 'draft')"
+                      :class="[
+                        currentTrackKey === trackKey(take, 'draft') && isPlaying ? 'seal-btn' : 'jade-btn',
+                        bufferingTrackKey === trackKey(take, 'draft') ? 'animate-pulse' : ''
+                      ]"
+                      class="w-9 h-9 rounded-full flex items-center justify-center shrink-0 shadow-sm transition"
+                      :title="currentTrackKey === trackKey(take, 'draft') && isPlaying ? '暂停播放' : '1.0x 原速试听'"
+                    >
+                      <span x-text="currentTrackKey === trackKey(take, 'draft') && isPlaying ? '❚❚' : '▶'" class="text-xs"></span>
+                    </button>
+
+                    <input
+                      type="text"
+                      x-model="take.title_cn"
+                      :disabled="take.saved_to_vault"
+                      class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-sm font-semibold min-w-[180px] sm:w-64 disabled:opacity-80"
+                      title="入库前可直接修改简体中文曲名"
+                    />
+
+                    <select
+                      x-model="take.category"
+                      :disabled="take.saved_to_vault"
+                      class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs disabled:opacity-80"
+                    >
+                      <template x-for="c in musicCategories" :key="c.name">
+                        <option :value="c.name" :selected="c.name === take.category" x-text="c.name"></option>
+                      </template>
+                    </select>
+                  </div>
+
+                  <div class="flex items-center gap-2 text-[11px] opacity-75 shrink-0 font-mono-tech">
+                    <span x-text="formatDuration(take.duration)"></span>
+                    <span>·</span>
+                    <span x-text="take.bpm_feel"></span>
+                    <span>·</span>
+                    <span x-text="take.duration_mode === 'full_song' ? '完整长曲' : '30秒片段'"></span>
+                  </div>
+                </div>
+
+                <!-- Full-Width Interactive 96-bin Waveform Bar -->
+                <div
+                  class="wave-bar-track rounded-xl px-2.5 bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                  @pointerenter="onWaveHover($event, take, 'draft', waveKey(take, 'draft'))"
+                  @pointermove="onWaveHover($event, take, 'draft', waveKey(take, 'draft'))"
+                  @pointerleave="onWaveLeave('draft', take, waveKey(take, 'draft'))"
+                  @pointerdown="onWavePointerDown($event, take, 'draft', waveKey(take, 'draft'))"
+                  title="鼠标停留在波形任意位置显示指针，点击或拖拽松手即从该位置 1.0x 原速预览"
+                >
+                  <template x-if="currentTrackKey === trackKey(take, 'draft')">
+                    <div
+                      class="wave-playhead-needle"
+                      :style="{ left: playheadPct(take, 'draft') + '%' }"
+                    ></div>
+                  </template>
+                  <template x-if="skimmer.key === waveKey(take, 'draft')">
+                    <div
+                      class="wave-skimmer-needle"
+                      :style="{ left: (skimmer.ratio * 100).toFixed(2) + '%' }"
+                    >
+                      <span class="wave-skimmer-tip font-mono-tech" x-text="formatDuration(skimmer.timeSec)"></span>
+                    </div>
+                  </template>
+                  <template x-for="(pk, bIdx) in normalizedPeaks(take, 'draft')" :key="bIdx">
+                    <div
+                      class="wave-bar-col"
+                      :style="{ height: Math.round(Math.max(12, pk * 88)) + '%', backgroundColor: isBarPlayed(take, bIdx, 'draft') ? 'var(--accent-seal)' : 'rgba(52, 94, 80, 0.42)' }"
+                    ></div>
+                  </template>
+                </div>
+
+                <!-- Bottom Row: Prompt & Commit / Download / Discard Actions -->
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div class="flex items-center gap-2 min-w-0 flex-1 opacity-75">
+                    <span x-show="currentTrackKey === trackKey(take, 'draft')" class="font-mono-tech font-semibold text-[var(--accent-seal)] shrink-0" x-text="formatDuration(currentTime) + ' / ' + formatDuration(take.duration)"></span>
+                    <span class="truncate text-[11px]" :title="take.prompt_used" x-text="'提示词: ' + (take.prompt_used || '')"></span>
+                  </div>
+
+                  <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                    <template x-if="!take.saved_to_vault">
+                      <div class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          @click="commitStudioTake(take)"
+                          :disabled="committingDraftId === take.draft_id"
+                          class="seal-btn px-3 py-1.5 rounded-xl text-xs font-semibold cn-label shadow-sm disabled:opacity-50"
+                        >
+                          <span x-text="committingDraftId === take.draft_id ? '入库归档中...' : '💾 满意 · 存入本地库'"></span>
+                        </button>
+                        <a
+                          :href="take.download_url"
+                          :download="take.title_cn + (take.ext || '.mp3')"
+                          class="jade-btn px-3 py-1.5 rounded-xl text-xs font-semibold cn-label shadow-sm"
+                        >
+                          ⬇️ 下载到本地
+                        </a>
+                        <button
+                          type="button"
+                          @click="discardStudioTake(take)"
+                          class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:text-red-600 text-xs cn-label"
+                        >
+                          🗑️ 舍弃
+                        </button>
+                      </div>
+                    </template>
+
+                    <template x-if="take.saved_to_vault">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-800 text-[11px] font-semibold">✓ 已归档入本地库</span>
+                        <a
+                          :href="take.download_url"
+                          :download="take.title_cn + (take.ext || '.mp3')"
+                          class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs cn-label"
+                        >
+                          ⬇️ 下载
+                        </a>
+                        <button
+                          x-show="take.vault_item"
+                          type="button"
+                          @click="revealInFinder(take.vault_item)"
+                          class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs cn-label"
+                        >
+                          📂 访达
+                        </button>
+                        <button
+                          x-show="take.vault_item"
+                          type="button"
+                          @click="importToFcp(take.vault_item)"
+                          class="seal-btn px-2.5 py-1 rounded-lg text-xs font-semibold cn-label"
+                        >
+                          ⚡ 导入 FCP
+                        </button>
+                        <button
+                          type="button"
+                          @click="jumpToLocalAi(take.vault_audio_id)"
+                          class="jade-btn px-2.5 py-1 rounded-lg text-xs font-semibold cn-label"
+                        >
+                          📍 在库中查看
+                        </button>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+              </article>
+            </template>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================================================================== -->
+  <!-- RIGHT SLIDE-OVER DRAWER: GLOBAL AI AUDIO ASSISTANT                   -->
+  <!-- ==================================================================== -->
+  <aside
+    x-show="showChatDrawer"
+    x-cloak
+    :style="isMobileViewport ? '' : ('width: min(94vw, ' + chatDrawerWidth + 'px)')"
+    :class="isMobileViewport ? 'inset-0 w-full' : 'top-0 right-0 bottom-0 border-l border-[var(--border-strong)]'"
+    class="fixed z-40 ink-panel shadow-2xl flex flex-col overflow-hidden"
+  >
+    <!-- Draggable Left Edge Resize Handle -->
+    <div
+      x-show="!isMobileViewport"
+      @pointerdown="startResizeChatDrawer($event)"
+      :class="{ 'dragging': chatDrawerResizing }"
+      class="ai-resize-handle"
+      title="向左或向右拖拽自由调整 AI 音频助手宽度"
+    ></div>
+
+    <div class="px-4 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
+      <div>
+        <div class="font-serif-cn font-bold text-sm cn-wide">✨ AI 音频助手</div>
+        <div class="text-[11px] opacity-65">找库内音乐与音效 · 按文案智能选曲 · 按需 AI 生成新配乐</div>
+      </div>
+      <button type="button" @click="showChatDrawer = false" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] text-xs">关闭</button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-4 flex flex-col gap-3" x-ref="chatScroll">
+      <template x-if="chatMessages.length === 0">
+        <div class="text-xs opacity-75 leading-relaxed bg-[var(--bg-muted)] p-3.5 rounded-xl flex flex-col gap-1.5">
+          <div class="font-semibold cn-wide">我可以为你服务整个音频库，直接跟我说：</div>
+          <div>• 🔍 <strong>找音效 / 查原文件名</strong>：「帮我找原文件名是 古风5 的素材」或「找几条清脆水滴音效」</div>
+          <div>• 🎬 <strong>按文案 / 画面匹配音乐</strong>：「结合我同步的逐字稿，帮我从库里挑一首开头空灵配乐」</div>
+          <div>• ✨ <strong>按需 AI 创作新音乐</strong>：「帮我新生成一段 30 秒古琴加竹林风声的开场纯音乐」</div>
+        </div>
+      </template>
+
+      <template x-for="(msg, i) in chatMessages" :key="i">
+        <div
+          :class="msg.role === 'user' ? 'self-end bg-[var(--accent-seal)] text-white max-w-[85%]' : 'self-start bg-[var(--bg-muted)] border border-[var(--border-subtle)] w-full max-w-[96%]'"
+          class="rounded-2xl px-3.5 py-2.5 text-xs leading-relaxed"
+        >
+          <div x-text="msg.content"></div>
+
+          <!-- Recommended / Generated Audio Cards with Waveform Skimmer + Finder + FCP -->
+          <template x-if="(msg.items && msg.items.length > 0)">
+            <div class="mt-2.5 pt-2.5 border-t border-black/10 flex flex-col gap-2.5">
+              <template x-for="aitem in msg.items" :key="'chat-' + i + '-' + aitem.id">
+                <div class="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-col gap-2">
+                  <div class="flex items-center justify-between gap-2 min-w-0">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                      <span x-text="aitem.audio_kind === 'music' ? '🎵' : '🔊'"></span>
+                      <span class="font-semibold text-xs truncate cn-wide" :title="aitem.title_cn" x-text="aitem.title_cn"></span>
+                      <span class="px-1.5 py-0.5 rounded bg-[var(--bg-muted)] border border-[var(--border-subtle)] text-[10px] shrink-0" x-text="aitem.category"></span>
+                    </div>
+                    <span class="font-mono-tech text-[10px] opacity-65 shrink-0" x-text="formatDuration(aitem.duration)"></span>
+                  </div>
+
+                  <div
+                    x-show="aitem.original_filename && aitem.original_filename !== aitem.filename"
+                    class="text-[10px] opacity-60 truncate"
+                    x-text="'原文件名: ' + aitem.original_filename"
+                  ></div>
+
+                  <!-- Waveform Skimmer Bar (hover/drag to scrub & play at 1.0x, no redundant Audition button) -->
+                  <div
+                    class="wave-bar-track rounded-lg px-1.5 bg-[var(--bg-muted)] border border-[var(--border-subtle)]"
+                    style="height: 36px;"
+                    @pointerenter="onWaveHover($event, aitem, 'local', waveKey(aitem, 'local', 'chat-' + i))"
+                    @pointermove="onWaveHover($event, aitem, 'local', waveKey(aitem, 'local', 'chat-' + i))"
+                    @pointerleave="onWaveLeave('local', aitem, waveKey(aitem, 'local', 'chat-' + i))"
+                    @pointerdown="onWavePointerDown($event, aitem, 'local', waveKey(aitem, 'local', 'chat-' + i))"
+                    title="鼠标停留在波形任意位置显示指针，点击或拖拽松手即从该位置 1.0x 原速预览"
+                  >
+                    <template x-if="currentTrackKey === trackKey(aitem, 'local')">
+                      <div
+                        class="wave-playhead-needle"
+                        :style="{ left: playheadPct(aitem, 'local') + '%' }"
+                      ></div>
+                    </template>
+                    <template x-if="skimmer.key === waveKey(aitem, 'local', 'chat-' + i)">
+                      <div
+                        class="wave-skimmer-needle"
+                        :style="{ left: (skimmer.ratio * 100).toFixed(2) + '%' }"
+                      >
+                        <span class="wave-skimmer-tip font-mono-tech" x-text="formatDuration(skimmer.timeSec)"></span>
+                      </div>
+                    </template>
+                    <template x-for="(pk, bIdx) in normalizedPeaks(aitem, 'local')" :key="bIdx">
+                      <div
+                        class="wave-bar-col"
+                        :style="{ height: Math.round(Math.max(12, pk * 88)) + '%', backgroundColor: isBarPlayed(aitem, bIdx, 'local') ? 'var(--accent-seal)' : 'rgba(52, 94, 80, 0.42)' }"
+                      ></div>
+                    </template>
+                  </div>
+
+                  <div class="flex items-center justify-between gap-1.5 flex-wrap text-[11px]">
+                    <div class="flex items-center gap-1.5 font-mono-tech opacity-75">
+                      <span x-show="currentTrackKey === trackKey(aitem, 'local')" x-text="formatDuration(currentTime) + ' / ' + formatDuration(aitem.duration)"></span>
+                      <button
+                        x-show="currentTrackKey === trackKey(aitem, 'local') && isPlaying"
+                        type="button"
+                        @click="togglePlay(aitem, 'local')"
+                        class="px-1.5 py-0.5 rounded bg-black/10 hover:bg-black/20 text-[10px]"
+                      >❚❚ 暂停</button>
+                      <span x-show="currentTrackKey !== trackKey(aitem, 'local') || !isPlaying" class="text-[10px] opacity-65">悬停点击波形即可预览</span>
+                    </div>
+                    <div class="flex items-center gap-1 shrink-0">
+                      <button type="button" @click="revealInFinder(aitem)" class="px-2 py-0.5 rounded bg-[var(--bg-muted)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] cn-label" title="在 Mac 访达中显示该本地音频">📂 访达</button>
+                      <button type="button" @click="locateInLocalVault(aitem)" class="px-2 py-0.5 rounded bg-[var(--bg-muted)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[11px] cn-label" title="切换到本地库高亮展示此条目">📍 定位</button>
+                      <button type="button" @click="importToFcp(aitem)" class="seal-btn px-2 py-0.5 rounded text-[11px] cn-label">⚡ FCP</button>
+                    </div>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
+        </div>
+      </template>
+    </div>
+
+    <form @submit.prevent="sendChatMusic()" class="p-3 border-t border-[var(--border-subtle)] flex items-center gap-2">
+      <input
+        type="text"
+        x-model="chatInput"
+        :disabled="chatBusy"
+        placeholder="找库内音效/音乐、按文案配曲，或让 AI 生成新配乐..."
+        class="flex-1 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs focus:outline-none focus:border-[var(--accent-seal)]"
+      />
+      <button type="submit" :disabled="chatBusy" class="seal-btn px-4 py-2 rounded-xl text-xs font-semibold cn-label disabled:opacity-50">
+        <span x-text="chatBusy ? '处理中...' : '发送'"></span>
+      </button>
+    </form>
+  </aside>
+
+  <!-- ==================================================================== -->
+  <!-- MODAL 1: IMPORT LOCAL AUDIO                                          -->
+  <!-- ==================================================================== -->
+  <dialog id="audioImportDialog" x-ref="audioImportDialog" closedby="any">
+    <div class="w-[min(92vw,600px)] flex flex-col">
+      <div class="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+        <h3 class="font-serif-cn font-bold text-base cn-wide">导入本地音效与音乐（AI 自动识音命名）</h3>
+        <button type="button" @click="$refs.audioImportDialog.close()" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] text-xs">关闭</button>
+      </div>
+      <div class="p-5 flex flex-col gap-4 text-xs">
+        <div class="p-3.5 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)] flex items-center justify-between gap-3">
+          <div>
+            <div class="font-semibold text-sm cn-wide">方式一：Mac 本机访达直接选文件 / 文件夹</div>
+            <div class="opacity-70 mt-0.5">需本机助手就绪，系统自动拷贝归档至 NAS 母库并改成简体中文名</div>
+          </div>
+          <button type="button" @click="pickLocalAudioViaHelper()" :disabled="importBusy" class="jade-btn px-3.5 py-2 rounded-xl font-semibold shrink-0 cn-label disabled:opacity-50">
+            📂 挑选本机音频
+          </button>
+        </div>
+
+        <div class="p-4 rounded-xl border-2 border-dashed border-[var(--border-strong)] flex flex-col items-center gap-2 text-center">
+          <div class="font-semibold text-sm cn-wide">方式二：网页多选上传（零乱码归档）</div>
+          <div class="opacity-70">支持 mp3 / wav / flac / m4a / ogg / aac，单批最多 30 个</div>
+          <input type="file" multiple accept="audio/*" x-ref="audioFileInput" @change="uploadAudioFiles($event)" class="mt-1 text-xs" />
+        </div>
+
+        <div x-show="importStatusText" class="px-3 py-2 rounded-xl border text-xs qs-banner-running" x-text="importStatusText"></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ==================================================================== -->
+  <!-- MODAL 2: EDIT AUDIO METADATA / RENAME / DELETE                       -->
+  <!-- ==================================================================== -->
+  <dialog id="audioEditDialog" x-ref="audioEditDialog" closedby="any">
+    <div class="w-[min(92vw,560px)] flex flex-col">
+      <div class="px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between">
+        <h3 class="font-serif-cn font-bold text-base cn-wide">编辑音频信息与分类</h3>
+        <button type="button" @click="$refs.audioEditDialog.close()" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] text-xs">关闭</button>
+      </div>
+      <form @submit.prevent="saveEditAudio()" class="p-5 flex flex-col gap-3 text-xs">
+        <div>
+          <label class="block opacity-70 mb-1">简体中文名称（保存后同步重命名母库文件）</label>
+          <input type="text" x-model="editForm.title_cn" required class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-sm font-semibold" />
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block opacity-70 mb-1">大类</label>
+            <select x-model="editForm.audio_kind" @change="onEditKindChange()" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]">
+              <option value="music">🎵 背景音乐</option>
+              <option value="sfx">🔊 剪辑音效</option>
+            </select>
+          </div>
+          <div>
+            <label class="block opacity-70 mb-1">标准分类（10+10 固定枚举）</label>
+            <select x-model="editForm.category" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]">
+              <template x-for="c in (editForm.audio_kind === 'music' ? musicCategories : sfxCategories)" :key="c.name">
+                <option :value="c.name" :selected="c.name === editForm.category" x-text="c.name"></option>
+              </template>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div :class="multiChannelEnabled ? '' : 'col-span-2'">
+            <label class="block opacity-70 mb-1">情绪质感</label>
+            <input type="text" x-model="editForm.mood" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]" />
+          </div>
+          <div x-show="multiChannelEnabled">
+            <label class="block opacity-70 mb-1">频道归属视角</label>
+            <select x-model="editForm.scope" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]">
+              <option value="common">🌐 两端通用</option>
+              
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block opacity-70 mb-1">剪辑备注</label>
+          <textarea x-model="editForm.user_notes" rows="2" class="w-full px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]"></textarea>
+        </div>
+        <div class="flex items-center justify-between pt-2">
+          <button type="button" @click="deleteEditAudio()" class="px-3 py-2 rounded-xl border border-red-400/50 text-red-600 hover:bg-red-500/10 cn-label">
+            移除此音频
+          </button>
+          <button type="submit" class="seal-btn px-5 py-2 rounded-xl font-semibold cn-label">保存更改</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- ==================================================================== -->
+  <!-- MODAL 3: MAC HELPER ONE-CLICK INSTALL GUIDE                          -->
+  <!-- ==================================================================== -->
+  <dialog id="helperInstallDialog" x-ref="helperInstallDialog" closedby="any" @close="closeHelperInstallModal()" aria-labelledby="helperInstallDialogTitle">
+    <div class="w-[min(92vw,540px)] flex flex-col bg-[var(--bg-elevated)]">
+      <div class="shrink-0 px-5 py-3.5 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="w-7 h-7 rounded-lg bg-[var(--accent-seal)]/15 text-[var(--accent-seal)] flex items-center justify-center text-sm shrink-0">⚡</span>
+          <h2 id="helperInstallDialogTitle" class="font-serif-cn text-base font-bold truncate">安装 Mac 本机算力助手（仅需一次）</h2>
+        </div>
+        <button type="button" @click="closeHelperInstallModal()" class="w-8 h-8 rounded-lg bg-[var(--bg-muted)] shrink-0">✕</button>
+      </div>
+
+      <div class="p-5 flex flex-col gap-3.5 text-xs">
+        <div class="p-3 rounded-xl bg-[var(--bg-muted)] border border-[var(--border-subtle)] leading-relaxed text-[var(--text-secondary)]" x-text="helperInstallState.reason"></div>
+
+        <div x-show="helperInstallState.connected" class="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-700 font-semibold flex items-center gap-2">
+          <span>✅ 本机算力助手已成功上线！您现在可以直接使用访达定位、本地选音频与 FCP 零拷贝导入。</span>
+        </div>
+
+        <div x-show="!helperInstallState.connected" class="flex flex-col gap-3">
+          <button
+            type="button"
+            @click="downloadHelperInstaller()"
+            class="seal-btn w-full py-3 px-4 rounded-xl text-sm font-bold shadow-sm flex items-center justify-center gap-2"
+          >
+            <span>⬇️ 下载 Mac 一键安装包（视频库与音频库共用同一个助手）</span>
+          </button>
+
+          <div class="p-3.5 rounded-xl bg-[var(--bg-muted)]/70 border border-[var(--border-subtle)] flex flex-col gap-2 leading-relaxed">
+            <div class="font-semibold text-[var(--text-primary)]">三步完成安装（装完开机自启，无需重复安装）：</div>
+            <div>1. 点击上方按钮下载并解压 <span class="font-semibold">安装本机算力助手.zip</span>；</div>
+            <div>2. 双击里面的 <span class="font-semibold">双击一键安装本机助手.command</span>；</div>
+            <div class="opacity-80">3. 如首次遇到 macOS 安全提示：点「完成」→「系统设置 → 隐私与安全性」→ 底部点「仍要打开」即可。</div>
+          </div>
+
+          <div class="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/50 flex items-center justify-between gap-2">
+            <span class="opacity-80">⏳ 本窗口正在自动监听端口 18923，安装完成后自动变绿生效...</span>
+            <button
+              type="button"
+              @click="checkHelperInsideInstallModal(true)"
+              :disabled="helperInstallState.checking"
+              class="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[11px] font-medium shrink-0 disabled:opacity-50"
+              x-text="helperInstallState.checking ? '检测中...' : '🔄 立即检测'"
+            ></button>
+          </div>
+
+          <details class="p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/40">
+            <summary class="cursor-pointer font-medium opacity-80 select-none">懂终端？点此复制一行极速安装命令</summary>
+            <div class="mt-2 flex items-center gap-2">
+              <code class="flex-1 px-2.5 py-1.5 rounded-lg bg-black/10 font-mono-tech text-[11px] break-all select-all cursor-text" x-text="getHelperOneLineInstallCmd()"></code>
+              <button type="button" @click="copyHelperOneLineCmd()" class="px-2.5 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[11px] shrink-0" x-text="helperInstallState.copied ? '✅ 已复制' : '📋 复制命令'">
+                📋 复制命令
+              </button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div class="px-5 py-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
+        <button type="button" @click="closeHelperInstallModal()" class="px-4 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] text-xs font-medium">
+          关闭
+        </button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Global Toast Popover -->
+  <div x-ref="audioToast" popover="manual" class="qs-toast text-xs font-medium">
+    <span x-text="toast.message"></span>
+  </div>
+
+  <script src="/static/audio.js?v=20261213c"></script>
+</body>
+</html>

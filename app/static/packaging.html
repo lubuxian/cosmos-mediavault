@@ -1,0 +1,1785 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="color-scheme" content="light" />
+  <meta name="theme-color" content="#f6f2e9" />
+  <title>空影 · AI 智能包装工作台</title>
+  <link rel="icon" type="image/png" href="/static/assets/favicon.png?v=2" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <link rel="stylesheet" href="/static/styles.css?v=20261213c" />
+  <style>
+    .cn-wide { letter-spacing: 0.12em; }
+    .cn-label { letter-spacing: 0.12em; white-space: nowrap; }
+    .pkg-monitor-stage {
+      background: radial-gradient(circle at center, #1b221e 0%, #0d110f 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 28px rgba(15, 20, 17, 0.22);
+    }
+    .vu-track {
+      height: 12px;
+      border-radius: 999px;
+      background: rgba(15, 20, 17, 0.85);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+      position: relative;
+    }
+    .vu-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #2ca978 0%, #74c455 68%, #f59e0b 86%, #ef4444 97%);
+      transition: width 0.045s linear;
+    }
+    .timeline-clip {
+      position: absolute;
+      top: 5px;
+      bottom: 5px;
+      border-radius: 8px;
+      cursor: grab;
+      user-select: none;
+      overflow: hidden;
+      transition: box-shadow 0.12s ease, border-color 0.12s ease;
+    }
+    .timeline-clip:active { cursor: grabbing; }
+    .timeline-clip-bgm {
+      background: rgba(52, 94, 80, 0.16);
+      border: 1.5px solid rgba(52, 94, 80, 0.55);
+    }
+    .timeline-clip-sfx {
+      background: rgba(200, 70, 28, 0.14);
+      border: 1.5px solid rgba(200, 70, 28, 0.58);
+    }
+    .timeline-clip-selected {
+      box-shadow: 0 0 0 2px var(--accent-seal), 0 4px 12px rgba(200, 70, 28, 0.18);
+      border-color: var(--accent-seal);
+    }
+    .timeline-clip-handle-left {
+      position: absolute;
+      top: 0;
+      left: 0;
+      bottom: 0;
+      width: 9px;
+      cursor: ew-resize;
+      background: linear-gradient(270deg, transparent, rgba(30, 35, 32, 0.24));
+      z-index: 25;
+    }
+    .timeline-clip-handle-right {
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      width: 9px;
+      cursor: ew-resize;
+      background: linear-gradient(90deg, transparent, rgba(30, 35, 32, 0.24));
+      z-index: 25;
+    }
+    .pkg-vol-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      pointer-events: none;
+      z-index: 18;
+    }
+    .pkg-vol-hit {
+      fill: none;
+      stroke: transparent;
+      stroke-width: 14;
+      pointer-events: stroke;
+      cursor: ns-resize;
+    }
+    .pkg-kf-diamond {
+      position: absolute;
+      width: 9px;
+      height: 9px;
+      transform: translate(-50%, -50%) rotate(45deg);
+      border: 1.5px solid #ffffff;
+      cursor: move;
+      z-index: 22;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+    .pkg-kf-diamond-bgm { background: #1f5c4d; }
+    .pkg-kf-diamond-sfx { background: #c8461c; }
+    .pkg-kf-diamond-ref { background: #d97706; }
+    .pkg-kf-diamond-selected { background: #111827; box-shadow: 0 0 0 2px #f59e0b; }
+    .pkg-fade-dot {
+      position: absolute;
+      top: 5px;
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #ffffff;
+      border: 2px solid #1f5c4d;
+      cursor: ew-resize;
+      z-index: 26;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+      transition: transform 0.1s ease;
+    }
+    .pkg-fade-dot:hover { transform: scale(1.25); }
+    .pkg-fade-dot-sfx { border-color: #c8461c; }
+    .pkg-opt-pen,
+    .pkg-opt-pen * {
+      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='%23c8461c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath fill='%23ffffff' d='M12 19l7-7 3 3-7 7-3-3z'/%3E%3Cpath fill='%23fef3c7' d='M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z'/%3E%3Cpath d='M2 2l7.586 7.586'/%3E%3Ccircle cx='11' cy='11' r='2' fill='%23c8461c'/%3E%3C/svg%3E") 2 2, crosshair !important;
+    }
+    .pkg-ruler-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      padding-left: 4px;
+      border-left: 1px solid rgba(62, 74, 67, 0.28);
+      font-size: 9px;
+      display: flex;
+      align-items: center;
+      pointer-events: none;
+    }
+    .pkg-playhead-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #1a2420;
+      z-index: 35;
+      pointer-events: none;
+    }
+    .pkg-playhead-cap {
+      position: absolute;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 14px;
+      height: 14px;
+      border-radius: 3px 3px 999px 999px;
+      background: #1a2420;
+      border: 1.5px solid #ffffff;
+      cursor: ew-resize;
+      pointer-events: auto;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.28);
+    }
+    .pkg-skimmer-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: #dc2626;
+      z-index: 28;
+      pointer-events: none;
+    }
+    .pkg-skimmer-pill {
+      position: absolute;
+      top: 3px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: max-content;
+      background: #dc2626;
+      color: #ffffff;
+      white-space: nowrap;
+      padding: 2px 6px;
+      border-radius: 5px;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.1;
+      box-shadow: 0 2px 6px rgba(220, 38, 38, 0.3);
+    }
+    .pkg-in-marker {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2.5px;
+      background: #d97706;
+      z-index: 24;
+      pointer-events: none;
+    }
+    .pkg-in-pill {
+      position: absolute;
+      top: 3px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: max-content;
+      background: #d97706;
+      color: #ffffff;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 9px;
+      font-weight: 700;
+      line-height: 1.1;
+    }
+    .pkg-range-box {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background: rgba(245, 158, 11, 0.22);
+      border-left: 2.5px solid #d97706;
+      border-right: 2.5px solid #d97706;
+      z-index: 20;
+      pointer-events: none;
+    }
+    .vu-ref-tick {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1px;
+      background: rgba(255, 255, 255, 0.28);
+      pointer-events: none;
+      z-index: 3;
+    }
+    .pkg-track-resizer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -3px;
+      height: 7px;
+      cursor: ns-resize;
+      z-index: 48;
+    }
+    .pkg-track-resizer:hover,
+    .pkg-track-resizer:active {
+      background: linear-gradient(180deg, transparent 2px, rgba(200, 70, 28, 0.72) 3px, rgba(200, 70, 28, 0.72) 4px, transparent 5px);
+    }
+    .pkg-snap-guide {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 1.5px;
+      background: #f59e0b;
+      z-index: 26;
+      pointer-events: none;
+      box-shadow: 0 0 6px rgba(245, 158, 11, 0.55);
+    }
+    .pkg-minilib-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 0.5rem;
+    }
+  </style>
+</head>
+<body
+  x-data="packagingStudioApp()"
+  :class="{ 'pkg-opt-pen': altKeyPressed }"
+  @keydown.window="handleKeydown($event)"
+  @keyup.window="handleKeyup($event)"
+  @blur.window="onWindowBlur()"
+  @click.window="switcherOpen = false"
+  @mousemove.window="onWindowMouseMove($event)"
+  @mouseup.window="onWindowMouseUp()"
+  @dragover.prevent
+  @drop.prevent="onDropMainArea($event)"
+>
+  <div class="ink-backdrop" aria-hidden="true"></div>
+
+  <!-- Hidden file pickers & preview audio element -->
+  <input x-ref="videoFileInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" class="hidden" @change="onVideoFileSelected($event)" />
+  <input x-ref="scriptFileInput" type="file" accept=".txt,.md,.srt,.vtt" class="hidden" @change="onScriptFileSelected($event)" />
+  <input x-ref="extAudioInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.aiff" multiple class="hidden" @change="onExtAudioFileSelected($event)" />
+  <audio
+    x-ref="rangePreviewPlayer"
+    preload="none"
+    @loadedmetadata="onPreviewLoadedMetadata()"
+    @timeupdate="onPreviewTimeUpdate()"
+    @ended="onPreviewEnded()"
+  ></audio>
+
+  <div class="app-shell h-screen overflow-hidden flex flex-col">
+    <!-- ================================================================== -->
+    <!-- TOP HEADER BAR (Compact Single-Row Modular Shell)                  -->
+    <!-- ================================================================== -->
+    <header class="shrink-0 z-30 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] backdrop-blur-md">
+      <div class="w-full px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5">
+        <div class="flex flex-wrap items-center gap-3">
+          <a
+            href="/"
+            class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-seal)] text-xs font-medium cn-label"
+            title="返回视频资产总库"
+          >
+            ← 返回资产库
+          </a>
+          <button
+            type="button"
+            @click="historyDrawerOpen = true"
+            class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-jade)] text-xs font-medium flex items-center gap-1 cn-label"
+            title="查看并管理自动保存的历史包装项目"
+          >
+            <span>📂</span>
+            <span>历史项目</span>
+            <span x-show="historyProjects.length > 0" class="px-1.5 py-0.2 rounded-full bg-[var(--bg-muted)] font-mono-tech text-[10px]" x-text="historyProjects.length"></span>
+          </button>
+          <button
+            type="button"
+            @click="createNewProject()"
+            class="jade-btn px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 cn-label"
+            title="保存当前进度并新建一条空白包装工程"
+          >
+            <span>＋</span>
+            <span>新建项目</span>
+          </button>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-serif-cn font-bold text-base sm:text-lg cn-wide" x-text="(site.name || site.site_name || '空影') + ' · AI 智能包装'"></span>
+            </div>
+            <div class="text-[11px] opacity-75 flex flex-wrap items-center gap-2 mt-0.5">
+              <span class="px-1.5 py-0.5 rounded bg-[var(--accent-jade)] text-white font-semibold">智能音频包装</span>
+              <span class="opacity-70">如需使用字幕等更多智能包装功能，请使用独立端「泡影」（即将开源至 GitHub）</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <!-- Scope Toggle (hidden in single-library mode) -->
+          <select
+            x-show="multiChannelEnabled"
+            x-model="scopeMode"
+            class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium"
+            title="切换优先匹配的音频频道视角"
+          >
+            <option value="all">🌐 全部本地音频</option>
+            <option value="common">🌐 仅通用母库</option>
+          </select>
+
+          <!-- Mac Helper Status -->
+          <button
+            type="button"
+            @click="checkMacHelper()"
+            class="px-2.5 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5"
+            :class="macHelperOnline ? 'border-emerald-600/35 bg-emerald-500/10 text-emerald-800' : 'border-amber-600/35 bg-amber-500/10 text-amber-800'"
+            title="检测 Mac 本机联动助手（18923 端口），用于本地 Whisper 与一键直推 FCP"
+          >
+            <span class="w-2 h-2 rounded-full" :class="macHelperOnline ? 'bg-emerald-500' : 'bg-amber-500'"></span>
+            <span x-text="macHelperOnline ? 'Mac 助手就绪' : 'Mac 助手未连'"></span>
+          </button>
+
+          <!-- Ephemeral AI Cache Indicator + One-Click Purge -->
+          <button
+            type="button"
+            @click="clearAiCaches()"
+            :disabled="cacheClearing"
+            class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-seal)] text-xs font-medium flex items-center gap-1.5"
+            title="清理 AI 配乐草稿、试听流与包装临时缓存，绝不删除母库与时间线已入库音频"
+          >
+            <span>🧹</span>
+            <span x-text="cacheClearing ? '清理中...' : ('AI缓存 ' + formatBytes(cacheStats.total_bytes || 0))"></span>
+          </button>
+
+          <!-- Shortcuts Cheat-Sheet Modal Trigger -->
+          <button
+            type="button"
+            @click="$refs.shortcutsDialog.showModal()"
+            class="px-2.5 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-jade)] text-xs font-medium cn-label"
+            title="查看时间线快捷键速查表"
+          >
+            ⌨️ 快捷键
+          </button>
+
+          <!-- Collapsible Tutorial Trigger -->
+          <button
+            type="button"
+            @click="$refs.tutorialDialog.showModal()"
+            class="px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-jade)] text-xs font-semibold cn-label"
+          >
+            📖 使用与回批教程
+          </button>
+
+          <!-- Primary FCPXML Round-trip Export -->
+          <button
+            type="button"
+            @click="exportToFcp(false)"
+            :disabled="exporting || clips.length === 0"
+            class="seal-btn px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-sm flex items-center gap-1.5 disabled:opacity-50 cn-label"
+            title="导出含电平关键帧的 FCPXML 并自动呼出 Final Cut Pro 导入"
+          >
+            <span>⚡</span>
+            <span x-text="exporting ? '回批处理中...' : '一键回批 Final Cut'"></span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ================================================================== -->
+    <!-- FULL-HEIGHT NLE SPLIT WORKSPACE (TIMELINE LEFT | RIGHT PANEL)      -->
+    <!-- ================================================================== -->
+    <main class="flex-1 min-h-0 w-full flex flex-col lg:flex-row overflow-hidden px-3 py-2.5 gap-2 lg:gap-0">
+      <!-- LEFT PANE: FULL-HEIGHT MULTI-TRACK INTERACTIVE TIMELINE -->
+      <section class="flex-1 min-w-[340px] min-h-0 ink-card rounded-2xl p-2.5 flex flex-col gap-2 overflow-hidden">
+        <!-- Timeline Toolbar -->
+        <div class="shrink-0 flex flex-wrap items-center justify-between gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              @click="toolMode = 'select'"
+              class="px-2 py-1 rounded-lg border text-xs font-medium"
+              :class="toolMode === 'select' ? 'bg-[#1e2320] text-white border-[#1e2320]' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+            >
+              🖱️ 指针 [A]
+            </button>
+            <button
+              type="button"
+              @click="toolMode = 'range'"
+              class="px-2 py-1 rounded-lg border text-xs font-medium"
+              :class="toolMode === 'range' ? 'bg-amber-600 text-white border-amber-700' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'"
+            >
+              ↔️ 区间选择 [R]
+            </button>
+            <button
+              type="button"
+              @click="skimmingEnabled = !skimmingEnabled"
+              class="px-2 py-1 rounded-lg border text-xs font-medium"
+              :class="skimmingEnabled ? 'bg-red-600/10 text-red-700 border-red-600/40' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] opacity-70'"
+              title="鼠标划过时间轴实时预览画面（仅看画面不播声音）[S]"
+            >
+              👁️ 浏览擦写 [S]
+            </button>
+            <button
+              type="button"
+              @click="snapEnabled = !snapEnabled; if (!snapEnabled) snapGuideSec = null"
+              class="px-2 py-1 rounded-lg border text-xs font-medium"
+              :class="snapEnabled ? 'bg-amber-500/15 text-amber-800 border-amber-500/40' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] opacity-70'"
+              title="开关片段与指针自动磁力吸附（对齐片段起止点、I/O 选区及播放头）[N]"
+            >
+              🧲 吸附 [N]
+            </button>
+            <button type="button" @click="setRangeInAtPlayhead()" class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs font-mono-tech" title="在浏览线/播放头打入点 [I]">I</button>
+            <button type="button" @click="setRangeOutAtPlayhead()" class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs font-mono-tech" title="在浏览线/播放头打出点 [O]">O</button>
+            <button type="button" @click="clearRange()" class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-red-400 text-xs font-mono-tech" title="取消当前选区 [X]">X</button>
+
+            <span class="mx-0.5 text-xs opacity-30">|</span>
+
+            <button
+              type="button"
+              @click="toggleMiniLibrary()"
+              class="px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 transition"
+              :class="rightPanelMode === 'library' ? 'seal-btn border-transparent' : 'bg-[var(--bg-elevated)] border-[var(--border-strong)] hover:border-[var(--accent-jade)]'"
+              title="在右侧展开迷你音频库（本地总库、在线开源检索、AI 临时生成与外部导入）"
+            >
+              <span>🎵</span>
+              <span>音频库</span>
+            </button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <!-- Global Track Height Scale Slider -->
+            <div class="flex items-center gap-1 px-2 py-0.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)]/60" title="全局等比调节全部轨道高度（也可直接拖拽每条轨道下边线独立调高）">
+              <span class="text-[10px] opacity-75 whitespace-nowrap">轨高</span>
+              <input type="range" min="0.6" max="2.0" step="0.05" x-model.number="trackHeightScale" class="w-16" />
+              <button type="button" @click="trackHeightScale = 1.0" class="text-[9px] font-mono-tech opacity-75 hover:opacity-100" title="恢复默认轨高" x-text="Math.round(trackHeightScale * 100) + '%'"></button>
+            </div>
+
+            <!-- Timeline Horizontal Zoom Slider (Playhead/Skimmer Pivot) -->
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                @click="zoomTimelineBy(0.8, 'toolbar')"
+                class="w-6 h-6 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--border-strong)] font-mono-tech font-bold flex items-center justify-center"
+                title="以播放头为轴缩小时间线 [-]"
+              >-</button>
+              <input type="range" :min="minZoomPxPerSec()" max="120" step="0.4" :value="zoomPxPerSec" @input="onZoomSliderInput(Number($event.target.value))" class="w-20 sm:w-24" />
+              <button
+                type="button"
+                @click="zoomTimelineBy(1.25, 'toolbar')"
+                class="w-6 h-6 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--border-strong)] font-mono-tech font-bold flex items-center justify-center"
+                title="以播放头为轴放大时间线 [+]"
+              >+</button>
+              <button
+                type="button"
+                @click="fitTimelineToWindow()"
+                class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--accent-jade)] text-[11px] font-medium whitespace-nowrap"
+                title="自适应显示全片时间线 [Shift+Z]"
+              >⤢ 适配全片</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Scrollable Multi-Track Canvas (Vertical & Horizontal Scroll, Strict Sticky Header Clipping) -->
+        <div
+          x-ref="timelineScroll"
+          @mousemove="onTimelineMouseMove($event)"
+          @mouseleave="onTimelineMouseLeave()"
+          @mousedown="onTimelineMouseDown($event)"
+          @scroll="renderAllWaveforms()"
+          class="relative flex-1 min-h-0 overflow-auto rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] select-none"
+          :class="toolMode === 'range' ? 'cursor-crosshair' : 'cursor-pointer'"
+        >
+          <div class="relative min-h-full flex flex-col" :style="{ width: (140 + timelineWidthPx()) + 'px' }">
+            <!-- STICKY RULER ROW (z-42; Top-left TIMECODE corner at z-55) -->
+            <div class="sticky top-0 z-[42] flex border-b border-[var(--border-subtle)] h-7 bg-[#ece5d7]">
+              <div
+                class="w-[140px] shrink-0 sticky left-0 z-[55] bg-[var(--bg-elevated)] border-r border-[var(--border-subtle)] px-2.5 flex items-center justify-between text-[10px] font-mono-tech font-semibold"
+                style="box-shadow: 2px 0 6px rgba(15, 20, 17, 0.06);"
+              >
+                <span>TIMECODE</span>
+                <span class="text-[var(--accent-seal)]" x-text="formatTime(currentTime, true)"></span>
+              </div>
+              <div class="relative flex-1 cursor-ew-resize overflow-hidden" @mousedown.stop="onRulerMouseDown($event)" title="点击或按住拖动播放头">
+                <template x-for="tick in rulerTicks()" :key="tick.sec">
+                  <div class="pkg-ruler-tick font-mono-tech opacity-75" :style="{ left: tick.px + 'px' }" x-text="tick.label"></div>
+                </template>
+              </div>
+            </div>
+
+            <!-- LANE TOP: DEDICATED FCP SUBTITLE TRACK -->
+            <div
+              x-show="transcriptSegments.length > 0"
+              class="relative flex border-b border-[var(--border-subtle)]"
+              :style="{ height: getTrackHeight('subtitle') + 'px' }"
+            >
+              <div
+                class="w-[140px] shrink-0 sticky left-0 z-[45] bg-[var(--bg-elevated)] border-r border-[var(--border-subtle)] px-2.5 flex items-center justify-between"
+                style="box-shadow: 2px 0 6px rgba(15, 20, 17, 0.06);"
+              >
+                <span class="text-xs font-semibold">📝 字幕轨</span>
+                <span class="text-[9px] font-mono-tech opacity-60" x-text="transcriptSegments.length"></span>
+              </div>
+              <div class="relative flex-1 overflow-hidden bg-[#1e2320]/[0.04]">
+                <div class="relative h-full overflow-hidden" :style="{ width: secToPx(duration > 0 ? duration : effectiveDuration()) + 'px' }">
+                  <template x-for="(tseg, idx) in transcriptSegments" :key="'ts_' + idx">
+                    <div
+                      class="absolute top-1.5 bottom-1.5 rounded bg-[#2d3531] text-white text-[10px] leading-6 truncate pointer-events-none overflow-hidden shadow-sm box-border"
+                      :style="subtitleClipStyle(tseg)"
+                      :title="formatTime(tseg.start, true) + ' → ' + formatTime(tseg.end, true) + '：' + tseg.text"
+                      x-text="tseg.text"
+                    ></div>
+                  </template>
+                </div>
+              </div>
+              <div
+                class="pkg-track-resizer"
+                @mousedown.stop="startTrackHeightDrag($event, 'subtitle')"
+                title="上下拖拽仅调整「字幕轨」高度（下方轨道保持不变）"
+              ></div>
+            </div>
+
+            <!-- LANE VOICE: REFERENCE AUDIO WAVEFORM & VOLUME KEYFRAMES -->
+            <div
+              class="relative flex border-b border-[var(--border-subtle)]"
+              :style="{ height: getTrackHeight('voice') + 'px' }"
+            >
+              <div
+                class="w-[140px] shrink-0 sticky left-0 z-[45] bg-[var(--bg-elevated)] border-r border-[var(--border-subtle)] px-2.5 flex items-center justify-between"
+                style="box-shadow: 2px 0 6px rgba(15, 20, 17, 0.06);"
+              >
+                <span class="text-xs font-semibold">🎙️ 原片人声</span>
+              </div>
+              <div class="relative flex-1 overflow-hidden pkg-ref-lane bg-[#1e2320]/[0.025]">
+                <canvas x-ref="refWaveCanvas" class="absolute top-0 bottom-0 left-0 block h-full pointer-events-none"></canvas>
+                <div x-show="waveformLoading" class="absolute left-3 top-1/2 -translate-y-1/2 inline-block px-2 py-0.5 rounded bg-black/55 text-white text-[10px] pointer-events-none">
+                  原片波形解析中...
+                </div>
+                <svg class="pkg-vol-svg" preserveAspectRatio="none" viewBox="0 0 100 100">
+                  <polyline class="pkg-vol-hit" vector-effect="non-scaling-stroke" :points="refVolumePoints()" @mousedown.stop="onRefVolumeMouseDown($event)"></polyline>
+                  <polyline fill="none" stroke="#d97706" stroke-width="1.8" vector-effect="non-scaling-stroke" style="pointer-events: none;" :points="refVolumePoints()"></polyline>
+                </svg>
+                <template x-for="rkf in refKeyframes" :key="rkf.id">
+                  <div
+                    class="pkg-kf-diamond"
+                    :class="selectedKeyframe && selectedKeyframe.target === 'ref' && selectedKeyframe.kfId === rkf.id ? 'pkg-kf-diamond-selected' : 'pkg-kf-diamond-ref'"
+                    :style="{ left: ((rkf.time_sec / effectiveDuration()) * 100) + '%', top: dbToPercentY(rkf.db) + '%' }"
+                    @mousedown.stop="startKeyframeDrag($event, 'ref', rkf)"
+                    @contextmenu.prevent.stop="removeKeyframe('ref', rkf.id)"
+                    :title="formatTime(rkf.time_sec, true) + ' · ' + rkf.db + 'dB（拖拽调节，Option+点或右键删除）'"
+                  ></div>
+                </template>
+              </div>
+              <div
+                class="pkg-track-resizer"
+                @mousedown.stop="startTrackHeightDrag($event, 'voice')"
+                title="上下拖拽仅调整「原片人声轨」高度（下方轨道保持不变）"
+              ></div>
+            </div>
+
+            <!-- MULTI-LANE BGM TRACKS (Auto-Spawning Non-Overlapping Lanes) -->
+            <template x-for="bgmLane in trackLaneIndices('bgm')" :key="'bgml_' + bgmLane">
+              <div
+                class="relative flex border-b border-[var(--border-subtle)]"
+                :style="{ height: getTrackHeight('bgm:' + bgmLane) + 'px' }"
+              >
+                <div
+                  class="w-[140px] shrink-0 sticky left-0 z-[45] bg-[var(--bg-elevated)] border-r border-[var(--border-subtle)] px-2.5 flex items-center justify-between"
+                  style="box-shadow: 2px 0 6px rgba(15, 20, 17, 0.06);"
+                >
+                  <span class="text-xs font-semibold text-[var(--accent-jade)]" x-text="'🎵 配乐轨 ' + (bgmLane + 1)"></span>
+                </div>
+                <div
+                  class="relative flex-1 overflow-hidden bg-[#345e50]/[0.035]"
+                  data-lane-track="bgm"
+                  :data-lane-index="bgmLane"
+                >
+                  <template x-for="clip in clips.filter(c => c.track === 'bgm' && Number(c.lane || 0) === bgmLane)" :key="clip.clip_id">
+                    <div
+                      class="timeline-clip timeline-clip-bgm px-2.5 py-1 flex flex-col justify-between"
+                      :class="isClipSelected(clip.clip_id) ? 'timeline-clip-selected z-[12]' : 'z-[5]'"
+                      :data-clip-box-id="clip.clip_id"
+                      :style="{ left: secToPx(clip.start_sec) + 'px', width: Math.max(28, secToPx(clip.duration_sec)) + 'px' }"
+                      @mousedown="startClipDrag($event, clip, 'clip-move')"
+                    >
+                      <!-- Viewport-Virtualized High-Res Clip Canvas Waveform -->
+                      <canvas class="pkg-clip-wave-canvas absolute top-0 bottom-0 pointer-events-none" :data-clip-id="clip.clip_id"></canvas>
+                      <!-- Fade Shading SVG -->
+                      <svg class="absolute inset-0 w-full h-full pointer-events-none opacity-65" preserveAspectRatio="none" viewBox="0 0 100 100">
+                        <path :d="clipFadeShadePath(clip)" fill="rgba(18, 28, 24, 0.28)"></path>
+                      </svg>
+                      <!-- Interactive Volume Rubberband + Option+Click Keyframes -->
+                      <svg class="pkg-vol-svg" preserveAspectRatio="none" viewBox="0 0 100 100">
+                        <polyline class="pkg-vol-hit" vector-effect="non-scaling-stroke" :points="clipVolumePoints(clip)" @mousedown.stop="onClipVolumeMouseDown($event, clip)"></polyline>
+                        <polyline fill="none" stroke="#1f5c4d" stroke-width="1.8" vector-effect="non-scaling-stroke" style="pointer-events: none;" :points="clipVolumePoints(clip)"></polyline>
+                      </svg>
+                      <!-- Fade-in / Fade-out Handles -->
+                      <div
+                        class="pkg-fade-dot"
+                        :style="{ left: (clipFadeInPx(clip) + 6) + 'px' }"
+                        @mousedown.stop="startFadeDrag($event, clip, 'in')"
+                        :title="'向右拖拽设定淡入时长（当前 ' + Number(clip.fade_in || 0).toFixed(1) + 's）'"
+                      ></div>
+                      <div
+                        class="pkg-fade-dot"
+                        :style="{ right: (clipFadeOutPx(clip) + 6) + 'px' }"
+                        @mousedown.stop="startFadeDrag($event, clip, 'out')"
+                        :title="'向左拖拽设定淡出时长（当前 ' + Number(clip.fade_out || 0).toFixed(1) + 's）'"
+                      ></div>
+                      <template x-for="(kf, kidx) in (clip.keyframes || [])" :key="kf.id || ('k_' + kidx)">
+                        <div
+                          class="pkg-kf-diamond"
+                          :class="selectedKeyframe && selectedKeyframe.target === clip.clip_id && selectedKeyframe.kfId === kf.id ? 'pkg-kf-diamond-selected' : 'pkg-kf-diamond-bgm'"
+                          :style="{ left: ((kf.time_sec / Math.max(0.1, clip.duration_sec)) * 100) + '%', top: dbToPercentY(kf.db) + '%' }"
+                          @mousedown.stop="startKeyframeDrag($event, clip.clip_id, kf)"
+                          @contextmenu.prevent.stop="removeKeyframe(clip.clip_id, kf.id)"
+                          :title="kf.db + 'dB（拖拽调节，Option+点或右键删除）'"
+                        ></div>
+                      </template>
+                      <div class="relative z-10 flex items-center justify-between gap-1 px-2 text-[11px] font-semibold text-[var(--text-primary)] pointer-events-none">
+                        <span class="truncate" x-text="clip.title_cn"></span>
+                        <span class="text-[9px] font-mono-tech opacity-75 shrink-0" x-text="clip.gain_db + 'dB'"></span>
+                      </div>
+                      <div class="relative z-10 flex items-center justify-between gap-1 text-[9px] opacity-75 pointer-events-none">
+                        <span class="truncate" x-text="clip.manual_keyframes ? '手动关键帧' : (clip.duck_enabled ? ('闪避 ' + clip.duck_db + 'dB') : '固定电平')"></span>
+                        <span class="font-mono-tech shrink-0" x-text="formatTime(clip.duration_sec, false)"></span>
+                      </div>
+                      <div class="timeline-clip-handle-left" @mousedown.stop="startClipDrag($event, clip, 'clip-trim-left')" title="修剪入点"></div>
+                      <div class="timeline-clip-handle-right" @mousedown.stop="startClipDrag($event, clip, 'clip-trim-right')" title="修剪出点"></div>
+                    </div>
+                  </template>
+                </div>
+                <div
+                  class="pkg-track-resizer"
+                  @mousedown.stop="startTrackHeightDrag($event, 'bgm:' + bgmLane)"
+                  :title="'上下拖拽仅调整「配乐轨 ' + (bgmLane + 1) + '」高度（下方轨道保持不变）'"
+                ></div>
+              </div>
+            </template>
+
+            <!-- MULTI-LANE SFX TRACKS (Auto-Spawning Non-Overlapping Lanes) -->
+            <template x-for="sfxLane in trackLaneIndices('sfx')" :key="'sfxl_' + sfxLane">
+              <div
+                class="relative flex border-b border-[var(--border-subtle)]"
+                :style="{ height: getTrackHeight('sfx:' + sfxLane) + 'px' }"
+              >
+                <div
+                  class="w-[140px] shrink-0 sticky left-0 z-[45] bg-[var(--bg-elevated)] border-r border-[var(--border-subtle)] px-2.5 flex items-center justify-between"
+                  style="box-shadow: 2px 0 6px rgba(15, 20, 17, 0.06);"
+                >
+                  <span class="text-xs font-semibold text-[var(--accent-seal)]" x-text="'🔊 音效轨 ' + (sfxLane + 1)"></span>
+                </div>
+                <div
+                  class="relative flex-1 overflow-hidden bg-[#c8461c]/[0.03]"
+                  data-lane-track="sfx"
+                  :data-lane-index="sfxLane"
+                >
+                  <template x-for="clip in clips.filter(c => c.track === 'sfx' && Number(c.lane || 0) === sfxLane)" :key="clip.clip_id">
+                    <div
+                      class="timeline-clip timeline-clip-sfx px-2.5 py-1 flex flex-col justify-between"
+                      :class="isClipSelected(clip.clip_id) ? 'timeline-clip-selected z-[12]' : 'z-[5]'"
+                      :data-clip-box-id="clip.clip_id"
+                      :style="{ left: secToPx(clip.start_sec) + 'px', width: Math.max(28, secToPx(clip.duration_sec)) + 'px' }"
+                      @mousedown="startClipDrag($event, clip, 'clip-move')"
+                    >
+                      <canvas class="pkg-clip-wave-canvas absolute top-0 bottom-0 pointer-events-none" :data-clip-id="clip.clip_id"></canvas>
+                      <svg class="absolute inset-0 w-full h-full pointer-events-none opacity-65" preserveAspectRatio="none" viewBox="0 0 100 100">
+                        <path :d="clipFadeShadePath(clip)" fill="rgba(18, 28, 24, 0.24)"></path>
+                      </svg>
+                      <svg class="pkg-vol-svg" preserveAspectRatio="none" viewBox="0 0 100 100">
+                        <polyline class="pkg-vol-hit" vector-effect="non-scaling-stroke" :points="clipVolumePoints(clip)" @mousedown.stop="onClipVolumeMouseDown($event, clip)"></polyline>
+                        <polyline fill="none" stroke="#c8461c" stroke-width="1.8" vector-effect="non-scaling-stroke" style="pointer-events: none;" :points="clipVolumePoints(clip)"></polyline>
+                      </svg>
+                      <div
+                        class="pkg-fade-dot pkg-fade-dot-sfx"
+                        :style="{ left: (clipFadeInPx(clip) + 6) + 'px' }"
+                        @mousedown.stop="startFadeDrag($event, clip, 'in')"
+                        :title="'向右拖拽设定淡入时长（当前 ' + Number(clip.fade_in || 0).toFixed(1) + 's）'"
+                      ></div>
+                      <div
+                        class="pkg-fade-dot pkg-fade-dot-sfx"
+                        :style="{ right: (clipFadeOutPx(clip) + 6) + 'px' }"
+                        @mousedown.stop="startFadeDrag($event, clip, 'out')"
+                        :title="'向左拖拽设定淡出时长（当前 ' + Number(clip.fade_out || 0).toFixed(1) + 's）'"
+                      ></div>
+                      <template x-for="(kf, kidx) in (clip.keyframes || [])" :key="kf.id || ('k_' + kidx)">
+                        <div
+                          class="pkg-kf-diamond"
+                          :class="selectedKeyframe && selectedKeyframe.target === clip.clip_id && selectedKeyframe.kfId === kf.id ? 'pkg-kf-diamond-selected' : 'pkg-kf-diamond-sfx'"
+                          :style="{ left: ((kf.time_sec / Math.max(0.1, clip.duration_sec)) * 100) + '%', top: dbToPercentY(kf.db) + '%' }"
+                          @mousedown.stop="startKeyframeDrag($event, clip.clip_id, kf)"
+                          @contextmenu.prevent.stop="removeKeyframe(clip.clip_id, kf.id)"
+                          :title="kf.db + 'dB（拖拽调节，Option+点或右键删除）'"
+                        ></div>
+                      </template>
+                      <div class="relative z-10 flex items-center justify-between gap-1 px-2 text-[10px] font-semibold text-[var(--text-primary)] pointer-events-none">
+                        <span class="truncate" x-text="clip.title_cn"></span>
+                        <span class="text-[9px] font-mono-tech opacity-75 shrink-0" x-text="clip.gain_db + 'dB'"></span>
+                      </div>
+                      <div class="relative z-10 text-[9px] font-mono-tech opacity-75 truncate pointer-events-none" x-text="formatTime(clip.start_sec, true)"></div>
+                      <div class="timeline-clip-handle-left" @mousedown.stop="startClipDrag($event, clip, 'clip-trim-left')" title="修剪入点"></div>
+                      <div class="timeline-clip-handle-right" @mousedown.stop="startClipDrag($event, clip, 'clip-trim-right')" title="修剪出点"></div>
+                    </div>
+                  </template>
+                </div>
+                <div
+                  class="pkg-track-resizer"
+                  @mousedown.stop="startTrackHeightDrag($event, 'sfx:' + sfxLane)"
+                  :title="'上下拖拽仅调整「音效轨 ' + (sfxLane + 1) + '」高度（下方轨道保持不变）'"
+                ></div>
+              </div>
+            </template>
+
+            <!-- BOTTOM FILLER GUTTER: prevents playhead/skimmer leaking below last track header -->
+            <div class="flex flex-1 min-h-[120px]">
+              <div
+                class="w-[140px] shrink-0 sticky left-0 z-[45] bg-[var(--bg-elevated)] border-r border-[var(--border-subtle)]"
+                style="box-shadow: 2px 0 6px rgba(15, 20, 17, 0.06);"
+              ></div>
+              <div class="relative flex-1 bg-transparent"></div>
+            </div>
+
+            <!-- MARQUEE DRAG-SELECT RECTANGLE -->
+            <div
+              x-show="marqueeBox && marqueeBox.width > 2 && marqueeBox.height > 2"
+              class="absolute pointer-events-none z-[48] rounded border border-[var(--accent-seal)] bg-[var(--accent-seal)]/12"
+              :style="marqueeBox ? { left: marqueeBox.left + 'px', top: marqueeBox.top + 'px', width: marqueeBox.width + 'px', height: marqueeBox.height + 'px' } : {}"
+            ></div>
+
+            <!-- SINGLE IN-POINT MARKER -->
+            <div
+              x-show="rangeIn !== null && rangeOut === null"
+              class="pkg-in-marker"
+              :style="{ left: (140 + secToPx(rangeIn || 0)) + 'px' }"
+            >
+              <div class="pkg-in-pill font-mono-tech">I</div>
+            </div>
+
+            <!-- R RANGE HIGHLIGHT OVERLAY -->
+            <div
+              x-show="rangeIn !== null && rangeOut !== null && rangeOut > rangeIn"
+              class="pkg-range-box"
+              :style="{ left: (140 + secToPx(rangeIn || 0)) + 'px', width: Math.max(4, secToPx((rangeOut || 0) - (rangeIn || 0))) + 'px' }"
+            >
+              <div
+                class="absolute top-0 bottom-0 -left-1.5 w-3 cursor-ew-resize pointer-events-auto"
+                @mousedown.stop="startRangeEdgeDrag($event, 'left')"
+                title="拖拽调整区间入点 [I]"
+              ></div>
+              <div
+                class="absolute top-0 bottom-0 -right-1.5 w-3 cursor-ew-resize pointer-events-auto"
+                @mousedown.stop="startRangeEdgeDrag($event, 'right')"
+                title="拖拽调整区间出点 [O]"
+              ></div>
+            </div>
+
+            <!-- MAGNETIC SNAP GUIDE LINE -->
+            <div
+              x-show="snapGuideSec !== null"
+              class="pkg-snap-guide"
+              :style="{ left: (140 + secToPx(snapGuideSec || 0)) + 'px' }"
+            ></div>
+
+            <!-- SKIMMER VERTICAL LINE -->
+            <div
+              x-show="skimmerVisible"
+              class="pkg-skimmer-line"
+              :style="{ left: (140 + skimmerPx) + 'px' }"
+            >
+              <div class="pkg-skimmer-pill font-mono-tech" x-text="formatTime(skimmerSec, true)"></div>
+            </div>
+
+            <!-- PLAYHEAD -->
+            <div
+              class="pkg-playhead-line"
+              :style="{ left: (140 + secToPx(currentTime)) + 'px' }"
+            >
+              <div
+                @mousedown.stop="startPlayheadDrag($event)"
+                class="pkg-playhead-cap"
+                title="按住拖拽播放头"
+              ></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- DRAGGABLE VERTICAL PANE SPLITTER -->
+      <div
+        class="hidden lg:flex w-2.5 shrink-0 cursor-col-resize items-center justify-center group select-none"
+        @mousedown.prevent="startPaneSplitterDrag($event)"
+        title="左右拖拽自适应调节时间线与右侧面板宽度"
+      >
+        <div class="w-1 h-14 rounded-full bg-[var(--border-strong)] group-hover:bg-[var(--accent-seal)] transition"></div>
+      </div>
+
+      <!-- RIGHT PANE: MONITOR + AI DIRECTOR + INSPECTOR (STACKED) OR MINI AUDIO LIBRARY -->
+      <aside
+        class="shrink-0 w-full lg:w-auto min-h-0 flex flex-col gap-2 overflow-y-auto pr-0.5"
+        :style="{ width: rightPaneWidthPx + 'px' }"
+      >
+        <!-- MODE A: STUDIO RIGHT STACK (TOP MONITOR -> MID INSPECTOR -> BOT RANGE AI) -->
+        <div x-show="rightPanelMode === 'studio'" class="flex flex-col gap-2.5">
+            <!-- 1. TOP RIGHT: MONITOR -->
+            <section class="ink-card rounded-2xl p-2.5 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2 relative">
+                <span class="font-semibold text-sm cn-wide shrink-0">监视器</span>
+
+                <!-- Center: Click-to-Rename + Switcher -->
+                <div class="flex items-center justify-center gap-1 min-w-0 flex-1 relative" @click.stop>
+                  <template x-if="!isEditingProjectName">
+                    <button
+                      type="button"
+                      @click="startRenameProject()"
+                      class="px-2 py-0.5 rounded-lg hover:bg-[var(--bg-muted)] text-xs font-semibold truncate max-w-[160px] transition"
+                      :title="'点击重命名项目：' + projectName"
+                      x-text="projectName"
+                    ></button>
+                  </template>
+                  <template x-if="isEditingProjectName">
+                    <input
+                      x-ref="projectNameInput"
+                      type="text"
+                      x-model="projectName"
+                      @keydown.enter.prevent="commitRenameProject()"
+                      @blur="commitRenameProject()"
+                      class="px-2 py-0.5 rounded-lg border border-[var(--accent-jade)] bg-[var(--bg-page)] text-xs font-semibold text-center w-36"
+                    />
+                  </template>
+
+                  <span
+                    x-show="saveStatus"
+                    class="text-[9px] font-mono-tech shrink-0 px-1 py-0.5 rounded"
+                    :class="saveStatus === 'saving' ? 'text-amber-700' : 'text-emerald-700 opacity-75'"
+                    x-text="saveStatus === 'saving' ? '保存中' : '已存'"
+                  ></span>
+
+                  <button
+                    type="button"
+                    @click.stop="switcherOpen = !switcherOpen"
+                    class="w-6 h-6 rounded-lg hover:bg-[var(--bg-muted)] flex items-center justify-center text-xs shrink-0 opacity-75 hover:opacity-100"
+                    title="快速切换历史项目时间线"
+                  >
+                    ▾
+                  </button>
+
+                  <div
+                    x-show="switcherOpen"
+                    x-transition
+                    @click.stop
+                    class="absolute top-full left-1/2 -translate-x-1/2 mt-1.5 w-72 max-h-72 overflow-y-auto rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-xl z-40 p-1.5 flex flex-col gap-1"
+                  >
+                    <div class="px-2 py-1 text-[10px] font-semibold opacity-65 flex items-center justify-between border-b border-[var(--border-subtle)]">
+                      <span>切换时间线工程</span>
+                      <button type="button" @click="createNewProject()" class="text-[var(--accent-jade)] hover:underline font-semibold">+ 新建</button>
+                    </div>
+                    <div x-show="!historyProjects.length" class="text-[11px] opacity-60 py-3 text-center">暂无历史项目</div>
+                    <template x-for="hp in historyProjects" :key="hp.project_id">
+                      <div
+                        class="flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-xs cursor-pointer transition"
+                        :class="hp.project_id === projectId ? 'bg-[var(--accent-jade)]/15 font-semibold text-[var(--accent-jade)]' : 'hover:bg-[var(--bg-muted)]'"
+                        @click="openProject(hp.project_id)"
+                      >
+                        <div class="min-w-0 flex-1">
+                          <div class="truncate" x-text="hp.project_name"></div>
+                          <div class="text-[9px] opacity-65 font-mono-tech truncate" x-text="(hp.clip_count || 0) + ' 段音频 · ' + formatTime(hp.duration, false)"></div>
+                        </div>
+                        <button
+                          type="button"
+                          @click.stop="deleteProject(hp.project_id)"
+                          class="p-1 rounded hover:bg-red-500/15 text-[11px] opacity-60 hover:opacity-100 hover:text-red-600 shrink-0"
+                          title="删除此项目"
+                        >🗑️</button>
+                      </div>
+                    </template>
+                  </div>
+                </div>
+
+                <button type="button" @click="pickRefVideo()" class="jade-btn px-2 py-1 rounded-lg text-[11px] font-semibold shrink-0">
+                  + 挂载 720p
+                </button>
+              </div>
+
+              <!-- 16:9 Monitor Viewport -->
+              <div class="pkg-monitor-stage rounded-xl overflow-hidden aspect-video relative flex items-center justify-center">
+                <video
+                  x-ref="refVideo"
+                  :src="videoUrl"
+                  crossorigin="anonymous"
+                  playsinline
+                  preload="metadata"
+                  @loadedmetadata="onVideoLoadedMetadata()"
+                  @ended="onVideoEnded()"
+                  @click="togglePlay()"
+                  class="w-full h-full object-contain cursor-pointer"
+                  x-show="Boolean(videoUrl)"
+                ></video>
+                <div x-show="!videoUrl && !videoFilename" class="text-center text-white/75 px-4 flex flex-col items-center gap-2">
+                  <div class="text-2xl opacity-80">🎬</div>
+                  <div class="text-xs font-medium tracking-wider">拖入或挂载 720p 参考片</div>
+                  <button type="button" @click="pickRefVideo()" class="px-3 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition">
+                    选择本地参考视频
+                  </button>
+                </div>
+                <div x-show="!videoUrl && Boolean(videoFilename)" class="text-center text-white/85 px-4 flex flex-col items-center gap-1.5">
+                  <div class="text-xl">🎞️</div>
+                  <div class="text-xs font-semibold truncate max-w-[260px]" x-text="'已恢复进度 · ' + videoFilename"></div>
+                  <div class="text-[10px] text-white/65">Mac 助手连接后可零拷贝自动还原画面，或点击下方手动重连</div>
+                  <button type="button" @click="pickRefVideo()" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold transition">
+                    挂载参考画面
+                  </button>
+                </div>
+                <div
+                  x-show="videoUrl"
+                  class="absolute bottom-2 left-2 px-2 py-0.5 rounded bg-black/65 text-white font-mono-tech text-[11px] pointer-events-none"
+                  x-text="(skimmingEnabled && skimmerVisible && !isPlaying ? ('浏览 ' + formatTime(skimmerSec, true)) : formatTime(currentTime, true)) + ' / ' + formatTime(duration, true)"
+                ></div>
+              </div>
+
+              <!-- Compact Transport & Subtitle Actions -->
+              <div class="flex flex-wrap items-center justify-between gap-1.5">
+                <div class="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    @click="$event.currentTarget.blur(); togglePlay()"
+                    class="seal-btn px-3 py-1 rounded-xl text-sm font-semibold flex items-center justify-center min-w-[42px]"
+                    :title="isPlaying ? '暂停 [Space]' : '播放 [Space]'"
+                    x-text="isPlaying ? '⏸' : '▶'"
+                  ></button>
+                  <button
+                    type="button"
+                    @click="seekTo(0)"
+                    class="px-2 py-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs"
+                    title="回到片头"
+                  >
+                    ⏮
+                  </button>
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    @click="$refs.scriptDialog.showModal()"
+                    class="px-2 py-1 rounded-xl border text-[11px] font-medium"
+                    :class="scriptText.trim() ? 'border-emerald-600/40 bg-emerald-500/10 text-emerald-800' : 'border-[var(--border-subtle)] bg-[var(--bg-muted)]'"
+                  >
+                    <span x-text="transcriptSegments.length ? ('📝 字幕(' + transcriptSegments.length + ')') : (scriptText.trim() ? '📝 文稿已载入' : '+ 逐字稿/SRT')"></span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- 2. MID RIGHT: 音频检查器 (Directly under Monitor) -->
+            <section class="ink-card rounded-2xl p-2.5 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-semibold text-sm cn-wide">音频检查器</span>
+                <button
+                  type="button"
+                  @click="if (clipWarning) clipWarning = false"
+                  class="px-2 py-0.5 rounded text-[10px] font-mono-tech font-bold"
+                  :class="clipWarning ? 'bg-red-600 text-white animate-pulse cursor-pointer' : 'bg-emerald-600/15 text-emerald-800 cursor-default'"
+                  x-text="clipWarning ? '检测到爆音' : '安全电平'"
+                ></button>
+              </div>
+
+              <!-- Stereo VU Meters + Standard Scale -->
+              <div class="p-2 rounded-xl flex flex-col gap-1" style="background: rgba(232, 225, 211, 0.55);">
+                <div class="flex items-center gap-2 h-4 text-[10px] font-mono-tech">
+                  <span class="w-4 font-bold shrink-0">L</span>
+                  <div class="vu-track flex-1">
+                    <div class="vu-fill" :style="{ width: Math.max(0, Math.min(100, ((leftVuDb + 48) / 48) * 100)) + '%' }"></div>
+                    <span class="vu-ref-tick" style="left: 58.33%;"></span>
+                    <span class="vu-ref-tick" style="left: 75%;"></span>
+                    <span class="vu-ref-tick" style="left: 87.5%;"></span>
+                  </div>
+                  <span class="w-16 shrink-0 whitespace-nowrap text-right" x-text="leftVuDb.toFixed(1) + 'dB'"></span>
+                </div>
+                <div class="flex items-center gap-2 h-4 text-[10px] font-mono-tech">
+                  <span class="w-4 font-bold shrink-0">R</span>
+                  <div class="vu-track flex-1">
+                    <div class="vu-fill" :style="{ width: Math.max(0, Math.min(100, ((rightVuDb + 48) / 48) * 100)) + '%' }"></div>
+                    <span class="vu-ref-tick" style="left: 58.33%;"></span>
+                    <span class="vu-ref-tick" style="left: 75%;"></span>
+                    <span class="vu-ref-tick" style="left: 87.5%;"></span>
+                  </div>
+                  <span class="w-16 shrink-0 whitespace-nowrap text-right" x-text="rightVuDb.toFixed(1) + 'dB'"></span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <span class="w-4 shrink-0"></span>
+                  <div class="flex-1 flex flex-col gap-0.5">
+                    <div class="relative h-1 rounded-full overflow-hidden" style="background: rgba(30, 35, 32, 0.12);">
+                      <div class="absolute top-0 bottom-0" style="left: 50%; width: 12.5%; background: #22c55e;"></div>
+                      <div class="absolute top-0 bottom-0" style="left: 75%; width: 12.5%; background: #0d9488;"></div>
+                      <div class="absolute top-0 bottom-0" style="left: 87.5%; width: 12.5%; background: linear-gradient(90deg, #f59e0b, #ef4444);"></div>
+                    </div>
+                    <div class="relative h-3 text-[9px] font-mono-tech opacity-75">
+                      <span class="absolute -translate-x-1/2" style="left: 58.33%;">-20</span>
+                      <span class="absolute -translate-x-1/2" style="left: 75%;">-12</span>
+                      <span class="absolute -translate-x-1/2" style="left: 87.5%;">-6</span>
+                      <span class="absolute right-0 text-red-600 font-bold">0</span>
+                    </div>
+                  </div>
+                  <span class="w-16 shrink-0"></span>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-1 text-[9px] opacity-75 pt-0.5 border-t border-[var(--border-subtle)]">
+                  <span>● -20 EBU配乐</span>
+                  <span>● -12至-6 人声最佳</span>
+                  <span>● &gt;-6 警戒</span>
+                </div>
+              </div>
+
+              <!-- Master Track Faders -->
+              <div class="flex flex-col gap-1.5 text-[11px]">
+                <div class="flex items-center gap-2">
+                  <button type="button" @click="refAudioMuted = !refAudioMuted; syncMixerGains(); scheduleAutoSave()" class="w-16 px-1.5 py-0.5 rounded border text-left truncate" :class="refAudioMuted ? 'bg-red-500/15 border-red-400 text-red-700' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)]'">
+                    <span x-text="refAudioMuted ? '🔇 原声' : '🔊 原声'"></span>
+                  </button>
+                  <input type="range" min="-24" max="6" step="0.5" x-model.number="refAudioDb" @input="syncMixerGains()" @change="scheduleAutoSave()" class="flex-1" />
+                  <button x-show="refKeyframes.length >= 2" type="button" @click="clearRefKeyframes()" class="text-[9px] text-amber-700 hover:underline shrink-0">重设</button>
+                  <span class="w-12 shrink-0 whitespace-nowrap text-right font-mono-tech" x-text="(refAudioDb > 0 ? '+' : '') + refAudioDb.toFixed(1) + 'dB'"></span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button type="button" @click="bgmMuted = !bgmMuted; syncMixerGains(); scheduleAutoSave()" class="w-16 px-1.5 py-0.5 rounded border text-left truncate" :class="bgmMuted ? 'bg-red-500/15 border-red-400 text-red-700' : 'bg-[var(--accent-jade)]/15 border-[var(--accent-jade)]/40 text-[var(--accent-jade)]'">
+                    <span x-text="bgmMuted ? '🔇 配乐' : '🎵 配乐'"></span>
+                  </button>
+                  <input type="range" min="-24" max="6" step="0.5" x-model.number="masterBgmDb" @input="syncMixerGains()" @change="scheduleAutoSave()" class="flex-1" />
+                  <span class="w-12 text-right font-mono-tech" x-text="(masterBgmDb > 0 ? '+' : '') + masterBgmDb.toFixed(1) + 'dB'"></span>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button type="button" @click="sfxMuted = !sfxMuted; syncMixerGains(); scheduleAutoSave()" class="w-16 px-1.5 py-0.5 rounded border text-left truncate" :class="sfxMuted ? 'bg-red-500/15 border-red-400 text-red-700' : 'bg-[var(--accent-seal)]/15 border-[var(--accent-seal)]/40 text-[var(--accent-seal)]'">
+                    <span x-text="sfxMuted ? '🔇 音效' : '🔊 音效'"></span>
+                  </button>
+                  <input type="range" min="-24" max="6" step="0.5" x-model.number="masterSfxDb" @input="syncMixerGains()" @change="scheduleAutoSave()" class="flex-1" />
+                  <span class="w-12 text-right font-mono-tech" x-text="(masterSfxDb > 0 ? '+' : '') + masterSfxDb.toFixed(1) + 'dB'"></span>
+                </div>
+              </div>
+
+              <!-- Global Anti-Clip & Auto-Ducking Toggle -->
+              <button
+                type="button"
+                @click="toggleGlobalAutoDuck()"
+                class="w-full py-1.5 px-2.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 transition"
+                :class="globalAutoDuckEnabled ? 'border-emerald-600/45 bg-emerald-500/10 text-emerald-900' : 'border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-jade)]'"
+              >
+                <span>🛡️ 全局防爆音 & 人声闪避</span>
+                <span
+                  class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0"
+                  :class="globalAutoDuckEnabled ? 'bg-emerald-600 text-white' : 'bg-[var(--bg-muted)] opacity-70'"
+                  x-text="globalAutoDuckEnabled ? '已开启' : '已关闭'"
+                ></span>
+              </button>
+
+              <!-- Empty Selection Hint -->
+              <div x-show="selectedClips().length === 0" class="p-2 rounded-xl border border-dashed border-[var(--border-subtle)] text-[10px] opacity-65 text-center leading-relaxed">
+                点击或拖拽框选时间线片段，可调节音量、移动或批量删除
+              </div>
+
+              <!-- Multi-Select Batch Controls -->
+              <div x-show="selectedClips().length > 1" class="p-2 rounded-xl border border-[var(--accent-seal)]/40 flex flex-col gap-2 text-[11px]" style="background: rgba(200, 70, 28, 0.08);">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-[var(--accent-seal)]">
+                    已多选 <span class="font-mono-tech" x-text="selectedClips().length"></span> 个片段
+                  </span>
+                  <button type="button" @click="removeSelectedClips()" class="px-2 py-0.5 rounded bg-red-600 text-white text-[10px] font-semibold hover:bg-red-700">
+                    批量删除 [Del]
+                  </button>
+                </div>
+                <div class="flex items-center justify-between gap-1.5 text-[10px]">
+                  <span class="opacity-75">批量增益微调</span>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" @click="nudgeSelectedClipsGain(-1)" class="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] font-mono-tech font-semibold hover:border-[var(--accent-jade)]">-1.0 dB</button>
+                    <button type="button" @click="nudgeSelectedClipsGain(1)" class="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-elevated)] font-mono-tech font-semibold hover:border-[var(--accent-jade)]">+1.0 dB</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Single Selected Clip Inspector -->
+              <div x-show="selectedClips().length === 1 && selectedClip()" class="p-2 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-1.5 text-[11px]" style="background: rgba(232, 225, 211, 0.45);">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold truncate" x-text="selectedClip()?.title_cn"></span>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button x-show="selectedClip()?.manual_keyframes" type="button" @click="clearClipKeyframes(selectedClip())" class="text-amber-700 hover:underline text-[10px]">重设关键帧</button>
+                    <button type="button" @click="removeClip(selectedClipId)" class="text-red-600 hover:underline text-[10px]">移除</button>
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5 font-mono-tech text-[10px]">
+                  <label class="flex items-center justify-between gap-1 bg-[var(--bg-elevated)] px-1.5 py-1 rounded">
+                    <span>起点</span>
+                    <input type="number" step="0.1" min="0" :value="selectedClip()?.start_sec" @input="if(selectedClip()){ selectedClip().start_sec = Math.max(0, Number($event.target.value||0)); _recomputeClipKeyframes(selectedClip()); }" @change="scheduleAutoSave()" class="w-14 text-right bg-transparent" />
+                  </label>
+                  <label class="flex items-center justify-between gap-1 bg-[var(--bg-elevated)] px-1.5 py-1 rounded">
+                    <span>时长</span>
+                    <input type="number" step="0.1" min="0.4" :value="selectedClip()?.duration_sec" @input="if(selectedClip()){ selectedClip().duration_sec = Math.max(0.4, Number($event.target.value||1)); _recomputeClipKeyframes(selectedClip()); }" @change="scheduleAutoSave()" class="w-14 text-right bg-transparent" />
+                  </label>
+                </div>
+                <div class="flex items-center gap-2 text-[10px]">
+                  <span>片段音量</span>
+                  <input type="range" min="-24" max="8" step="0.5" :value="selectedClip()?.gain_db ?? 0" @input="if(selectedClip()){ selectedClip().gain_db = Number($event.target.value); _recomputeClipKeyframes(selectedClip()); }" @change="scheduleAutoSave()" class="flex-1" />
+                  <span class="w-12 shrink-0 whitespace-nowrap text-right font-mono-tech" x-text="Number(selectedClip()?.gain_db ?? 0).toFixed(1) + 'dB'"></span>
+                </div>
+                <div x-show="selectedClip()?.track === 'bgm'" class="flex items-center justify-between gap-2 text-[10px]">
+                  <label class="flex items-center gap-1 cursor-pointer">
+                    <input type="checkbox" :checked="selectedClip()?.duck_enabled" @change="if(selectedClip()){ selectedClip().duck_enabled = $event.target.checked; selectedClip().manual_keyframes = false; _recomputeClipKeyframes(selectedClip()); scheduleAutoSave(); }" />
+                    <span>压低至</span>
+                  </label>
+                  <input type="range" min="-22" max="-6" step="0.5" :value="selectedClip()?.duck_db ?? -14" @input="if(selectedClip()){ selectedClip().duck_db = Number($event.target.value); _recomputeClipKeyframes(selectedClip()); }" @change="scheduleAutoSave()" class="flex-1" />
+                  <span class="w-12 shrink-0 whitespace-nowrap text-right font-mono-tech" x-text="Number(selectedClip()?.duck_db ?? -14).toFixed(1) + 'dB'"></span>
+                </div>
+                <button
+                  type="button"
+                  @click="applySelectedClipAntiClipDuck()"
+                  class="w-full py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-jade)] text-[11px] font-semibold"
+                >
+                  🛡️ 对当前片段做闪避
+                </button>
+              </div>
+            </section>
+
+            <!-- 3. BOTTOM RIGHT: DEDICATED LOCAL RANGE AI WORKSPACE -->
+            <section class="ink-card rounded-2xl p-2.5 flex flex-col gap-2">
+              <div class="flex items-center justify-between gap-1.5">
+                <div class="text-sm font-semibold cn-wide">🎯 局部区间 AI 配乐</div>
+                <div class="flex items-center gap-1.5">
+                  <label class="flex items-center gap-1 text-[10px] opacity-75 cursor-pointer select-none">
+                    <input type="checkbox" x-model="rangeAutoPlace" class="rounded" />
+                    <span>自动铺首条</span>
+                  </label>
+                  <span
+                    class="px-1.5 py-0.5 rounded font-mono-tech text-[10px] font-semibold"
+                    :class="(rangeIn !== null && rangeOut !== null) ? 'bg-amber-500/20 text-amber-900' : 'bg-[var(--bg-muted)] opacity-60'"
+                    x-text="(rangeIn !== null && rangeOut !== null) ? (formatTime(rangeIn,true) + ' → ' + formatTime(rangeOut,true)) : '未选 [R/I·O]'"
+                  ></span>
+                  <button x-show="rangeIn !== null" type="button" @click="clearRange()" class="text-[10px] opacity-60 hover:opacity-100 px-0.5">✕</button>
+                </div>
+              </div>
+
+              <!-- Input with inside right Clear X Button -->
+              <div class="flex items-center gap-1.5">
+                <div class="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    x-model="rangeInstruction"
+                    placeholder="可选要求（留空也自动识画与转录）..."
+                    class="w-full px-2.5 pr-7 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs"
+                  />
+                  <button
+                    x-show="rangeInstruction && rangeInstruction.length > 0"
+                    type="button"
+                    @click="rangeInstruction = ''"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full hover:bg-black/10 text-[11px] opacity-60 hover:opacity-100 flex items-center justify-center"
+                    title="清空输入"
+                  >✕</button>
+                </div>
+                <select x-model="rangeTargetTrack" class="px-1.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[11px] shrink-0">
+                  <option value="auto">智能</option>
+                  <option value="bgm">配乐</option>
+                  <option value="sfx">音效</option>
+                </select>
+              </div>
+
+              <div class="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  @click="runRangeAiSuggest('vault_search')"
+                  :disabled="Boolean(rangeLoadingMode)"
+                  class="px-2 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-jade)] text-[11px] font-semibold disabled:opacity-50"
+                >
+                  <span x-text="rangeLoadingMode === 'vault_search' ? '匹配中...' : '🔍 音库智能找'"></span>
+                </button>
+                <button
+                  type="button"
+                  @click="runRangeAiSuggest('lyria_generate')"
+                  :disabled="Boolean(rangeLoadingMode)"
+                  class="seal-btn px-2 py-1.5 rounded-lg text-[11px] font-semibold disabled:opacity-50"
+                >
+                  <span x-text="rangeLoadingMode === 'lyria_generate' ? '生成中...' : '✨ AI 现做配乐'"></span>
+                </button>
+              </div>
+
+              <div x-show="rangeStatusText" class="px-2 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[10px] font-medium text-amber-900" x-text="rangeStatusText"></div>
+              <div x-show="rangeReply" class="text-[11px] opacity-85 bg-[var(--bg-muted)]/60 rounded-lg px-2 py-1 leading-relaxed" x-text="rangeReply"></div>
+
+              <!-- Candidates -->
+              <div x-show="rangeCandidates.length > 0" class="flex flex-col gap-1.5 max-h-[240px] overflow-y-auto pr-0.5">
+                <template x-for="cand in rangeCandidates" :key="cand.id">
+                  <div class="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-page)] text-[11px] flex flex-col gap-1">
+                    <div class="flex items-center justify-between gap-1.5">
+                      <button
+                        type="button"
+                        @click="toggleCandidatePreview('cand_' + cand.id, '/api/audio/stream/' + cand.id)"
+                        class="w-6 h-6 rounded-full bg-[var(--accent-jade)] text-white flex items-center justify-center shrink-0 text-[10px]"
+                        x-text="previewAudioKey === ('cand_' + cand.id) && !($refs.rangePreviewPlayer?.paused) ? '❚❚' : '▶'"
+                      ></button>
+                      <div class="min-w-0 flex-1">
+                        <div class="font-semibold truncate" x-text="cand.title_cn"></div>
+                        <div class="text-[9px] opacity-65 font-mono-tech" x-text="cand.category + ' · ' + formatTime(cand.duration, false)"></div>
+                      </div>
+                      <button
+                        type="button"
+                        @click="insertVaultAudioIntoRange(cand)"
+                        class="px-2 py-0.5 rounded bg-[var(--accent-seal)] text-white text-[10px] font-semibold shrink-0"
+                      >+ 贴入</button>
+                    </div>
+                    <div
+                      class="relative h-6 rounded bg-[var(--bg-muted)]/55 cursor-crosshair select-none overflow-visible px-1"
+                      @mousemove="onPreviewWaveMove($event, 'cand_' + cand.id, cand.duration)"
+                      @mouseleave="onPreviewWaveLeave('cand_' + cand.id)"
+                      @mousedown="onPreviewWaveDown($event, 'cand_' + cand.id, '/api/audio/stream/' + cand.id, cand.duration)"
+                    >
+                      <svg class="w-full h-full block pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100">
+                        <defs>
+                          <clipPath :id="'pclip_cand_' + cand.id">
+                            <rect x="0" y="0" height="100" :width="previewProgressPct('cand_' + cand.id, cand.duration)"></rect>
+                          </clipPath>
+                        </defs>
+                        <path :d="previewWaveformPath(cand.waveform_peaks, 52)" fill="#94a39e"></path>
+                        <path :d="previewWaveformPath(cand.waveform_peaks, 52)" fill="#c8461c" :clip-path="'url(#pclip_cand_' + cand.id + ')'"></path>
+                      </svg>
+                      <div
+                        x-show="previewSkimKey === ('cand_' + cand.id)"
+                        class="pkg-skimmer-line"
+                        :style="{ left: (previewSkimRatio * 100) + '%' }"
+                      >
+                        <div class="pkg-skimmer-pill font-mono-tech" x-text="formatTime(previewSkimSec, true)"></div>
+                      </div>
+                    </div>
+                  </div>
+                </template>
+              </div>
+
+              <!-- Range AI Draft (30-day packaging cache only, never master vault) -->
+              <div x-show="rangeDraft" class="p-2 rounded-lg border border-[var(--accent-seal)]/40 bg-[var(--accent-seal)]/10 text-[11px] flex flex-col gap-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    @click="toggleCandidatePreview('draft_' + rangeDraft?.draft_id, rangeDraft?.stream_url)"
+                    class="w-6 h-6 rounded-full bg-[var(--accent-seal)] text-white flex items-center justify-center shrink-0 text-[10px]"
+                    x-text="previewAudioKey === ('draft_' + rangeDraft?.draft_id) && !($refs.rangePreviewPlayer?.paused) ? '❚❚' : '▶'"
+                  ></button>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-semibold truncate" x-text="rangeDraft?.title_cn || 'AI 配乐草稿'"></div>
+                    <div class="text-[9px] font-mono-tech opacity-75" x-text="(previewAudioKey === ('draft_' + rangeDraft?.draft_id) ? formatTime(previewCurrentTime, true) : '00:00.0') + ' / ' + formatTime(rangeDraft?.duration || previewDuration || 30, true)"></div>
+                  </div>
+                  <button
+                    type="button"
+                    @click="commitDraftAndInsertIntoRange()"
+                    class="seal-btn px-2 py-1 rounded-lg text-[10px] font-semibold shrink-0"
+                    title="存入 30 天包装临时缓存并贴入时间线（不占用素材总库）"
+                  >+ 贴入时间线</button>
+                </div>
+                <div
+                  class="relative h-7 rounded bg-[var(--bg-elevated)]/85 cursor-crosshair select-none overflow-visible px-1"
+                  @mousemove="onPreviewWaveMove($event, 'draft_' + rangeDraft?.draft_id, rangeDraft?.duration || 30)"
+                  @mouseleave="onPreviewWaveLeave('draft_' + rangeDraft?.draft_id)"
+                  @mousedown="onPreviewWaveDown($event, 'draft_' + rangeDraft?.draft_id, rangeDraft?.stream_url, rangeDraft?.duration || 30)"
+                >
+                  <svg class="w-full h-full block pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100">
+                    <defs>
+                      <clipPath id="pclip_range_draft">
+                        <rect x="0" y="0" height="100" :width="previewProgressPct('draft_' + rangeDraft?.draft_id, rangeDraft?.duration || 30)"></rect>
+                      </clipPath>
+                    </defs>
+                    <path :d="previewWaveformPath(rangeDraft?.waveform_peaks, 56)" fill="#94a39e"></path>
+                    <path :d="previewWaveformPath(rangeDraft?.waveform_peaks, 56)" fill="#c8461c" clip-path="url(#pclip_range_draft)"></path>
+                  </svg>
+                  <div
+                    x-show="previewSkimKey === ('draft_' + rangeDraft?.draft_id)"
+                    class="pkg-skimmer-line"
+                    :style="{ left: (previewSkimRatio * 100) + '%' }"
+                  >
+                    <div class="pkg-skimmer-pill font-mono-tech" x-text="formatTime(previewSkimSec, true)"></div>
+                  </div>
+                </div>
+              </div>
+            </section>
+        </div>
+
+        <!-- MODE B: FULL-HEIGHT MINI AUDIO LIBRARY (4 TABS: LOCAL / ONLINE / AI / EXTERNAL) -->
+        <section x-show="rightPanelMode === 'library'" class="ink-card rounded-2xl p-3 flex-1 min-h-0 flex flex-col gap-2.5 overflow-hidden">
+            <div class="shrink-0 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="font-semibold text-sm cn-wide">🎵 迷你音频库</span>
+                <span class="text-[10px] opacity-65 font-mono-tech truncate" x-text="'@ ' + formatTime(currentTime, true)"></span>
+              </div>
+              <button
+                type="button"
+                @click="toggleMiniLibrary(false)"
+                class="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-seal)] text-xs font-semibold shrink-0"
+              >
+                ← 返回工作台
+              </button>
+            </div>
+
+            <!-- 4 Tabs -->
+            <div class="shrink-0 grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--bg-muted)] text-[11px] font-semibold">
+              <button type="button" @click="switchMiniLibTab('local')" class="py-1 rounded-lg transition" :class="miniLibTab === 'local' ? 'bg-[var(--bg-elevated)] shadow-sm text-[var(--accent-jade)]' : 'opacity-70 hover:opacity-100'">本地音库</button>
+              <button type="button" @click="switchMiniLibTab('online')" class="py-1 rounded-lg transition" :class="miniLibTab === 'online' ? 'bg-[var(--bg-elevated)] shadow-sm text-[var(--accent-jade)]' : 'opacity-70 hover:opacity-100'">在线检索</button>
+              <button type="button" @click="switchMiniLibTab('ai')" class="py-1 rounded-lg transition" :class="miniLibTab === 'ai' ? 'bg-[var(--bg-elevated)] shadow-sm text-[var(--accent-seal)]' : 'opacity-70 hover:opacity-100'">AI 生成</button>
+              <button type="button" @click="switchMiniLibTab('external')" class="py-1 rounded-lg transition" :class="miniLibTab === 'external' ? 'bg-[var(--bg-elevated)] shadow-sm text-[var(--accent-jade)]' : 'opacity-70 hover:opacity-100'">外部导入</button>
+            </div>
+
+            <!-- TAB 1: LOCAL VAULT -->
+            <div x-show="miniLibTab === 'local'" class="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+              <div class="shrink-0 flex items-center gap-1.5">
+                <div class="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    x-model="librarySearch"
+                    @keydown.enter="fetchLibraryItems()"
+                    placeholder="搜名称、分类、标签..."
+                    class="w-full px-2.5 pr-7 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs"
+                  />
+                  <button
+                    x-show="librarySearch && librarySearch.length > 0"
+                    type="button"
+                    @click="librarySearch = ''; fetchLibraryItems()"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full hover:bg-black/10 text-[11px] opacity-60 hover:opacity-100 flex items-center justify-center"
+                  >✕</button>
+                </div>
+                <select x-model="libraryCategoryFilter" @change="fetchLibraryItems()" class="px-2 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs">
+                  <option value="all">全部</option>
+                  <option value="music">配乐</option>
+                  <option value="sfx">音效</option>
+                  <option value="recent">最近</option>
+                </select>
+                <button type="button" @click="fetchLibraryItems()" class="jade-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold shrink-0">搜</button>
+              </div>
+              <div class="flex-1 min-h-0 overflow-y-auto pr-0.5">
+                <div x-show="libraryLoading" class="text-xs opacity-60 py-8 text-center">加载音频库中...</div>
+                <div x-show="!libraryLoading && !libraryItems.length" class="text-xs opacity-60 py-8 text-center">暂无匹配音频</div>
+                <div class="pkg-minilib-grid">
+                  <template x-for="item in libraryItems" :key="item.id">
+                    <div class="p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] flex flex-col gap-1.5 text-xs">
+                      <div class="flex items-center justify-between gap-1.5">
+                        <button
+                          type="button"
+                          @click="toggleCandidatePreview('mlib_' + item.id, '/api/audio/stream/' + item.id)"
+                          class="w-6 h-6 rounded-full bg-[var(--accent-jade)] text-white flex items-center justify-center shrink-0 text-[10px]"
+                          x-text="previewAudioKey === ('mlib_' + item.id) && !($refs.rangePreviewPlayer?.paused) ? '❚❚' : '▶'"
+                        ></button>
+                        <div class="min-w-0 flex-1">
+                          <div class="font-semibold truncate" x-text="item.title_cn || item.filename"></div>
+                          <div class="text-[9px] opacity-65 font-mono-tech truncate" x-text="[item.category, formatTime(item.duration, false)].filter(Boolean).join(' · ')"></div>
+                        </div>
+                        <button
+                          type="button"
+                          @click="insertVaultAudioAtPlayhead(item)"
+                          class="seal-btn px-2 py-0.5 rounded-lg text-[10px] font-semibold shrink-0"
+                        >+ 贴入</button>
+                      </div>
+                      <div
+                        class="relative h-6 rounded bg-[var(--bg-muted)]/60 cursor-crosshair select-none px-1"
+                        @mousemove="onPreviewWaveMove($event, 'mlib_' + item.id, item.duration)"
+                        @mouseleave="onPreviewWaveLeave('mlib_' + item.id)"
+                        @mousedown="onPreviewWaveDown($event, 'mlib_' + item.id, '/api/audio/stream/' + item.id, item.duration)"
+                      >
+                        <svg class="w-full h-full block pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100">
+                          <defs>
+                            <clipPath :id="'pclip_mlib_' + item.id">
+                              <rect x="0" y="0" height="100" :width="previewProgressPct('mlib_' + item.id, item.duration)"></rect>
+                            </clipPath>
+                          </defs>
+                          <path :d="previewWaveformPath(item.waveform_peaks, 48)" fill="#94a39e"></path>
+                          <path :d="previewWaveformPath(item.waveform_peaks, 48)" fill="#c8461c" :clip-path="'url(#pclip_mlib_' + item.id + ')'"></path>
+                        </svg>
+                        <div
+                          x-show="previewSkimKey === ('mlib_' + item.id)"
+                          class="pkg-skimmer-line"
+                          :style="{ left: (previewSkimRatio * 100) + '%' }"
+                        >
+                          <div class="pkg-skimmer-pill font-mono-tech" x-text="formatTime(previewSkimSec, true)"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 2: ONLINE OPENSOURCE SEARCH -->
+            <div x-show="miniLibTab === 'online'" class="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+              <div class="shrink-0 flex items-center gap-1.5">
+                <div class="relative flex-1 min-w-0">
+                  <input
+                    type="text"
+                    x-model="miniOnlineQuery"
+                    @keydown.enter="searchMiniOnline(true)"
+                    placeholder="中文搜开源曲库（如 流水、竹林、whoosh）..."
+                    class="w-full px-2.5 pr-7 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs"
+                  />
+                  <button
+                    x-show="miniOnlineQuery && miniOnlineQuery.length > 0"
+                    type="button"
+                    @click="miniOnlineQuery = ''"
+                    class="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full hover:bg-black/10 text-[11px] opacity-60 hover:opacity-100 flex items-center justify-center"
+                  >✕</button>
+                </div>
+                <select x-model="miniOnlineKind" class="px-2 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs">
+                  <option value="">不限</option>
+                  <option value="music">音乐</option>
+                  <option value="sfx">音效</option>
+                </select>
+                <button type="button" @click="searchMiniOnline(true)" :disabled="miniOnlineLoading" class="jade-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold shrink-0 disabled:opacity-50" x-text="miniOnlineLoading ? '搜...' : '检索'"></button>
+              </div>
+              <div class="shrink-0 text-[10px] opacity-65 flex items-center justify-between gap-2">
+                <span>源站：Openverse / Wikimedia（需外网代理畅通）</span>
+                <div x-show="miniOnlineItems.length > 5" class="flex items-center gap-1">
+                  <button type="button" @click="if(miniOnlinePage > 1) miniOnlinePage--" class="px-1.5 py-0.5 rounded bg-[var(--bg-muted)]">‹</button>
+                  <span class="font-mono-tech" x-text="miniOnlinePage + '/' + miniOnlineTotalPages()"></span>
+                  <button type="button" @click="if(miniOnlinePage < miniOnlineTotalPages()) miniOnlinePage++" class="px-1.5 py-0.5 rounded bg-[var(--bg-muted)]">›</button>
+                </div>
+              </div>
+              <div x-show="miniOnlineDlKey" class="shrink-0 p-2 rounded-lg bg-amber-500/10 border border-amber-500/35 text-[10px] flex flex-col gap-1">
+                <div class="flex justify-between"><span x-text="miniOnlineDlStage"></span><span class="font-mono-tech" x-text="miniOnlineDlPercent + '%'"></span></div>
+                <div class="h-1.5 rounded-full bg-black/10 overflow-hidden"><div class="h-full bg-[var(--accent-seal)] transition-all" :style="{ width: miniOnlineDlPercent + '%' }"></div></div>
+              </div>
+              <div class="flex-1 min-h-0 overflow-y-auto pr-0.5">
+                <div x-show="miniOnlineLoading" class="text-xs opacity-60 py-8 text-center">正在检索开源音频曲库...</div>
+                <div class="pkg-minilib-grid">
+                  <template x-for="(it, oidx) in miniOnlinePageItems()" :key="'on_' + oidx + '_' + (it.online_id || it.audio_url)">
+                    <div class="p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] flex flex-col gap-1.5 text-xs">
+                      <div class="flex items-center justify-between gap-1.5">
+                        <button
+                          type="button"
+                          @click="toggleCandidatePreview('onl_' + oidx, it.preview_proxy_url)"
+                          class="w-6 h-6 rounded-full bg-[var(--accent-jade)] text-white flex items-center justify-center shrink-0 text-[10px]"
+                          x-text="previewAudioKey === ('onl_' + oidx) && !($refs.rangePreviewPlayer?.paused) ? '❚❚' : '▶'"
+                        ></button>
+                        <div class="min-w-0 flex-1">
+                          <div class="font-semibold truncate" x-text="it.title_cn || it.title || it.title_en"></div>
+                          <div class="text-[9px] opacity-65 truncate" x-text="(it.provider_label || '') + ' · ' + formatTime(it.duration, false) + (it.title_en && it.title_cn ? (' · ' + it.title_en) : '')"></div>
+                        </div>
+                        <button
+                          type="button"
+                          @click="downloadOnlineAndInsert(it)"
+                          class="seal-btn px-2 py-0.5 rounded-lg text-[10px] font-semibold shrink-0"
+                          x-text="it.already_in_vault ? '+ 贴入' : '+ 下载贴入'"
+                        ></button>
+                      </div>
+                      <div
+                        class="relative h-6 rounded bg-[var(--bg-muted)]/60 cursor-crosshair select-none px-1"
+                        @mousemove="onPreviewWaveMove($event, 'onl_' + oidx, it.duration || 15)"
+                        @mouseleave="onPreviewWaveLeave('onl_' + oidx)"
+                        @mousedown="onPreviewWaveDown($event, 'onl_' + oidx, it.preview_proxy_url, it.duration || 15)"
+                      >
+                        <svg class="w-full h-full block pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100">
+                          <defs>
+                            <clipPath :id="'pclip_onl_' + oidx">
+                              <rect x="0" y="0" height="100" :width="previewProgressPct('onl_' + oidx, it.duration || 15)"></rect>
+                            </clipPath>
+                          </defs>
+                          <path :d="previewWaveformPath(it.waveform_peaks, 44)" fill="#94a39e"></path>
+                          <path :d="previewWaveformPath(it.waveform_peaks, 44)" fill="#c8461c" :clip-path="'url(#pclip_onl_' + oidx + ')'"></path>
+                        </svg>
+                        <div
+                          x-show="previewSkimKey === ('onl_' + oidx)"
+                          class="pkg-skimmer-line"
+                          :style="{ left: (previewSkimRatio * 100) + '%' }"
+                        >
+                          <div class="pkg-skimmer-pill font-mono-tech" x-text="formatTime(previewSkimSec, true)"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 3: AI EPHEMERAL MUSIC GENERATION (30-DAY PACKAGING CACHE ONLY) -->
+            <div x-show="miniLibTab === 'ai'" class="flex-1 min-h-0 flex flex-col gap-2.5 overflow-y-auto pr-0.5">
+              <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-900 leading-relaxed">
+                在包装工作台生成的 AI 配乐<b>仅保存在 30 天包装临时缓存</b>（自动过期清理），不会写入正式「智能音频总库」。
+              </div>
+              <div class="relative">
+                <textarea
+                  x-model="miniAiPrompt"
+                  rows="3"
+                  placeholder="描述风格、乐器、节奏或对应文案段落（例如：宋代文人书房，古琴与轻笛泛音铺底，平稳温暖无鼓点）..."
+                  class="w-full p-2.5 pr-7 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs leading-relaxed"
+                ></textarea>
+                <button
+                  x-show="miniAiPrompt && miniAiPrompt.length > 0"
+                  type="button"
+                  @click="miniAiPrompt = ''"
+                  class="absolute right-2 top-2 w-5 h-5 rounded-full hover:bg-black/10 text-[11px] opacity-60 hover:opacity-100 flex items-center justify-center"
+                >✕</button>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2">
+                  <select x-model="miniAiDurationMode" class="px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs">
+                    <option value="clip_30s">30 秒片段</option>
+                    <option value="full_song">完整长段</option>
+                  </select>
+                  <label class="flex items-center gap-1 text-[11px] cursor-pointer">
+                    <input type="checkbox" x-model="miniAiInstrumental" class="rounded" />
+                    <span>纯音乐无歌词</span>
+                  </label>
+                </div>
+                <button type="button" @click="runMiniAiGenerate()" :disabled="miniAiLoading" class="seal-btn px-3 py-1.5 rounded-lg text-xs font-semibold disabled:opacity-50" x-text="miniAiLoading ? 'Lyria 创作中...' : '✨ 立即生成'"></button>
+              </div>
+
+              <div x-show="miniAiDraft" class="p-2.5 rounded-xl border border-[var(--accent-seal)]/40 bg-[var(--accent-seal)]/10 flex flex-col gap-2 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    @click="toggleCandidatePreview('mai_' + miniAiDraft?.draft_id, miniAiDraft?.stream_url)"
+                    class="w-7 h-7 rounded-full bg-[var(--accent-seal)] text-white flex items-center justify-center shrink-0 text-[10px]"
+                    x-text="previewAudioKey === ('mai_' + miniAiDraft?.draft_id) && !($refs.rangePreviewPlayer?.paused) ? '❚❚' : '▶'"
+                  ></button>
+                  <div class="min-w-0 flex-1">
+                    <div class="font-semibold truncate" x-text="miniAiDraft?.title_cn"></div>
+                    <div class="text-[9px] opacity-70 font-mono-tech" x-text="formatTime(miniAiDraft?.duration || 30, true) + ' · 存为 30 天缓存'"></div>
+                  </div>
+                  <button type="button" @click="insertMiniAiDraftToCache()" class="seal-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold shrink-0">+ 贴入播放头</button>
+                </div>
+                <div
+                  class="relative h-8 rounded bg-[var(--bg-elevated)]/85 cursor-crosshair select-none px-1"
+                  @mousemove="onPreviewWaveMove($event, 'mai_' + miniAiDraft?.draft_id, miniAiDraft?.duration || 30)"
+                  @mouseleave="onPreviewWaveLeave('mai_' + miniAiDraft?.draft_id)"
+                  @mousedown="onPreviewWaveDown($event, 'mai_' + miniAiDraft?.draft_id, miniAiDraft?.stream_url, miniAiDraft?.duration || 30)"
+                >
+                  <svg class="w-full h-full block pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100">
+                    <defs>
+                      <clipPath id="pclip_mini_ai_draft">
+                        <rect x="0" y="0" height="100" :width="previewProgressPct('mai_' + miniAiDraft?.draft_id, miniAiDraft?.duration || 30)"></rect>
+                      </clipPath>
+                    </defs>
+                    <path :d="previewWaveformPath(miniAiDraft?.waveform_peaks, 52)" fill="#94a39e"></path>
+                    <path :d="previewWaveformPath(miniAiDraft?.waveform_peaks, 52)" fill="#c8461c" clip-path="url(#pclip_mini_ai_draft)"></path>
+                  </svg>
+                  <div
+                    x-show="previewSkimKey === ('mai_' + miniAiDraft?.draft_id)"
+                    class="pkg-skimmer-line"
+                    :style="{ left: (previewSkimRatio * 100) + '%' }"
+                  >
+                    <div class="pkg-skimmer-pill font-mono-tech" x-text="formatTime(previewSkimSec, true)"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- TAB 4: EXTERNAL LOCAL AUDIO IMPORT -->
+            <div x-show="miniLibTab === 'external'" class="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+              <div class="shrink-0 flex items-center justify-between gap-2">
+                <span class="text-[10px] opacity-70">零拷贝引入 Mac 本地音频，仅用于当前工程（不入总库）</span>
+                <button type="button" @click="pickExternalAudioFiles()" class="jade-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold shrink-0">+ 选本地音频</button>
+              </div>
+              <div class="flex-1 min-h-0 overflow-y-auto pr-0.5">
+                <div x-show="!miniExtItems.length" class="text-xs opacity-60 py-10 text-center">点击右上角从电脑选取 MP3 / WAV / M4A 临时音频</div>
+                <div class="pkg-minilib-grid">
+                  <template x-for="ext in miniExtItems" :key="ext.ext_id">
+                    <div class="p-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-page)] flex flex-col gap-1.5 text-xs">
+                      <div class="flex items-center justify-between gap-1.5">
+                        <button
+                          type="button"
+                          @click="toggleCandidatePreview('ext_' + ext.ext_id, ext.stream_url)"
+                          class="w-6 h-6 rounded-full bg-[var(--accent-jade)] text-white flex items-center justify-center shrink-0 text-[10px]"
+                          x-text="previewAudioKey === ('ext_' + ext.ext_id) && !($refs.rangePreviewPlayer?.paused) ? '❚❚' : '▶'"
+                        ></button>
+                        <div class="min-w-0 flex-1">
+                          <div class="font-semibold truncate" x-text="ext.title_cn || ext.filename"></div>
+                          <div class="text-[9px] opacity-65 font-mono-tech truncate" x-text="formatTime(ext.duration, false) + (ext.mac_path ? ' · 可回批' : ' · 仅预览')"></div>
+                        </div>
+                        <button type="button" @click="insertExtAudioClip(ext)" class="seal-btn px-2 py-0.5 rounded-lg text-[10px] font-semibold shrink-0">+ 贴入</button>
+                      </div>
+                      <div
+                        class="relative h-6 rounded bg-[var(--bg-muted)]/60 cursor-crosshair select-none px-1"
+                        @mousemove="onPreviewWaveMove($event, 'ext_' + ext.ext_id, ext.duration)"
+                        @mouseleave="onPreviewWaveLeave('ext_' + ext.ext_id)"
+                        @mousedown="onPreviewWaveDown($event, 'ext_' + ext.ext_id, ext.stream_url, ext.duration)"
+                      >
+                        <svg class="w-full h-full block pointer-events-none" preserveAspectRatio="none" viewBox="0 0 100 100">
+                          <defs>
+                            <clipPath :id="'pclip_ext_' + ext.ext_id">
+                              <rect x="0" y="0" height="100" :width="previewProgressPct('ext_' + ext.ext_id, ext.duration)"></rect>
+                            </clipPath>
+                          </defs>
+                          <path :d="previewWaveformPath(ext.waveform_peaks, 44)" fill="#94a39e"></path>
+                          <path :d="previewWaveformPath(ext.waveform_peaks, 44)" fill="#c8461c" :clip-path="'url(#pclip_ext_' + ext.ext_id + ')'"></path>
+                        </svg>
+                        <div
+                          x-show="previewSkimKey === ('ext_' + ext.ext_id)"
+                          class="pkg-skimmer-line"
+                          :style="{ left: (previewSkimRatio * 100) + '%' }"
+                        >
+                          <div class="pkg-skimmer-pill font-mono-tech" x-text="formatTime(previewSkimSec, true)"></div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+            </div>
+          </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- MODAL 1: FINAL CUT PRO PURE-AUDIO ROUND-TRIP TUTORIAL DIALOG           -->
+  <!-- ====================================================================== -->
+  <dialog x-ref="tutorialDialog" class="rounded-2xl p-0 border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] max-w-xl w-[94vw] shadow-2xl backdrop:bg-black/45">
+    <div class="p-5 flex flex-col gap-4">
+      <div class="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+        <div>
+          <h3 class="font-serif-cn font-bold text-lg cn-wide">720p 参考片配乐包装与 Final Cut 回批流程</h3>
+          <p class="text-xs opacity-65 mt-0.5">导出纯音频时间线直入 Final Cut Pro，自动携带角色（音乐 / 效果）与音量关键帧</p>
+        </div>
+        <button type="button" @click="$refs.tutorialDialog.close()" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] text-xs">关闭</button>
+      </div>
+
+      <div class="p-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)]/55 text-xs leading-relaxed flex flex-col gap-2.5">
+        <div class="font-bold text-sm text-[var(--accent-jade)]">四步完成音轨包装与 FCP 无缝回批</div>
+        <ol class="list-decimal pl-4 space-y-1.5 opacity-90">
+          <li>在 Final Cut Pro 导出一份轻量 <b>720p 参考视频</b>，拖入或挂载至右上角监视器（Mac 助手已连接时刷新自动零拷贝恢复）。</li>
+          <li>通过右侧 <b>音频库</b> 或 <b>[R] / I·O 局部区间</b> 完成 AI 智能配乐、音效贴合、Option 关键帧调节与防爆音闪避。</li>
+          <li>点击右上角 <b>「⚡ 一键回批 Final Cut」</b>，自动生成纯音频 FCPXML 1.11 并导入 FCP：<b>配乐轨</b> 自动归类为 <b>音乐 (music)</b> 角色，<b>音效轨</b> 自动归类为 <b>效果 (effects)</b> 角色。</li>
+          <li>在 FCP 打开新生成的音频时间线，按 <b>Cmd+A 全选 → Cmd+C 复制</b>，切回原视频工程按 <b>Cmd+V</b> 粘贴即可 00:00 精准对齐！</li>
+        </ol>
+      </div>
+
+      <div class="p-3 rounded-xl bg-[var(--bg-muted)]/70 text-[11px] flex flex-wrap items-center justify-between gap-2">
+        <span><b>常用键：</b> 空格 播放/暂停 · <b>A/V</b> 指针 · <b>R</b> 区间选择 · <b>S</b> 浏览 · <b>I/O/X</b> 选区 · <b>空白拖拽</b> 框选 · <b>Shift+Z</b> 适配全片 · <b>Delete</b> 删除</span>
+        <button type="button" @click="$refs.tutorialDialog.close()" class="seal-btn px-3 py-1 rounded-lg font-semibold">我知道了</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ====================================================================== -->
+  <!-- MODAL 2: SCRIPT / SUBTITLE INPUT DIALOG                                -->
+  <!-- ====================================================================== -->
+  <dialog x-ref="scriptDialog" class="rounded-2xl p-0 border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] max-w-xl w-[92vw] shadow-2xl backdrop:bg-black/45">
+    <div class="p-5 flex flex-col gap-3">
+      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+        <div class="font-bold text-sm cn-wide">粘贴或导入逐字稿 / SRT 字幕</div>
+        <button type="button" @click="$refs.scriptDialog.close()" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] text-xs">关闭</button>
+      </div>
+      <div class="flex items-center justify-between gap-2 text-xs">
+        <span class="opacity-70">导入 .srt / .vtt 字幕将自动提取每句话的时间码，大幅提升闪避和段落切点准确度</span>
+        <button type="button" @click="$refs.scriptFileInput.click()" class="jade-btn px-2.5 py-1 rounded-lg text-[11px] shrink-0">导入 .srt/.txt</button>
+      </div>
+      <textarea
+        x-model="scriptText"
+        rows="8"
+        placeholder="在此粘贴整篇口播逐字稿，或直接粘入 SRT 带时间码字幕文本..."
+        class="w-full p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs leading-relaxed"
+      ></textarea>
+      <div class="flex items-center justify-end gap-2">
+        <button type="button" @click="parseScriptInput(scriptText, '手动文本'); $refs.scriptDialog.close()" class="seal-btn px-4 py-1.5 rounded-xl text-xs font-semibold">确认同步文稿</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- LEFT SLIDE-OVER HISTORY PROJECTS DRAWER -->
+  <div x-show="historyDrawerOpen" class="fixed inset-0 z-50 flex" x-transition>
+    <div class="fixed inset-0 bg-black/40 backdrop-blur-[2px]" @click="historyDrawerOpen = false"></div>
+    <aside class="relative z-10 w-80 sm:w-96 max-w-[90vw] bg-[var(--bg-elevated)] border-r border-[var(--border-strong)] h-full flex flex-col shadow-2xl">
+      <div class="p-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
+        <div>
+          <div class="font-serif-cn font-bold text-base cn-wide">📂 历史包装项目</div>
+          <div class="text-[10px] opacity-65 mt-0.5" x-text="historyProjects.length + ' 个工程存档 · 共占用 ' + formatBytes(historyTotalBytes)"></div>
+        </div>
+        <button type="button" @click="historyDrawerOpen = false" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] text-xs">关闭</button>
+      </div>
+
+      <div class="p-3 border-b border-[var(--border-subtle)]">
+        <button type="button" @click="createNewProject()" class="jade-btn w-full py-2 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5">
+          <span>＋</span>
+          <span>新建空白包装项目</span>
+        </button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-3 flex flex-col gap-2">
+        <div x-show="!historyProjects.length" class="text-xs opacity-60 text-center py-10">暂无历史项目，操作后会自动实时存档</div>
+        <template x-for="hp in historyProjects" :key="hp.project_id">
+          <div
+            class="p-2.5 rounded-xl border transition flex items-center justify-between gap-2 cursor-pointer"
+            :class="hp.project_id === projectId ? 'border-[var(--accent-jade)] bg-[var(--accent-jade)]/10' : 'border-[var(--border-subtle)] bg-[var(--bg-page)] hover:border-[var(--border-strong)]'"
+            @click="openProject(hp.project_id)"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-1.5">
+                <span class="font-semibold text-xs truncate" x-text="hp.project_name"></span>
+                <span x-show="hp.project_id === projectId" class="px-1.5 py-0.2 rounded bg-[var(--accent-jade)] text-white text-[9px] shrink-0">当前</span>
+                <span x-show="hp.has_fcpxml" class="px-1 py-0.2 rounded bg-emerald-600/15 text-emerald-800 text-[9px] shrink-0">XML</span>
+              </div>
+              <div class="text-[10px] opacity-65 truncate mt-0.5" x-text="hp.video_filename || '未关联参考片'"></div>
+              <div class="text-[9px] font-mono-tech opacity-60 mt-0.5" x-text="(hp.clip_count || 0) + ' 段音频 · ' + formatTime(hp.duration, false) + ' · ' + formatBytes(hp.size_bytes || 0)"></div>
+            </div>
+            <button
+              type="button"
+              @click.stop="deleteProject(hp.project_id)"
+              class="p-1.5 rounded-lg hover:bg-red-500/15 text-xs opacity-65 hover:opacity-100 hover:text-red-600 shrink-0"
+              title="删除此历史项目"
+            >🗑️</button>
+          </div>
+        </template>
+      </div>
+
+      <div class="p-3 border-t border-[var(--border-subtle)] bg-[var(--bg-muted)]/45 flex items-center justify-between gap-2">
+        <span class="text-[10px] opacity-65">工程操作均已自动实时保存</span>
+        <button
+          type="button"
+          @click="clearAllHistoryProjects()"
+          :disabled="!historyProjects.length"
+          class="px-2.5 py-1 rounded-lg border border-red-400/45 text-red-700 hover:bg-red-500/10 text-[11px] font-medium disabled:opacity-45"
+        >
+          🧹 清空历史缓存
+        </button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MODAL 4: KEYBOARD SHORTCUTS DIALOG -->
+  <dialog x-ref="shortcutsDialog" class="rounded-2xl p-0 border border-[var(--border-strong)] bg-[var(--bg-elevated)] text-[var(--text-primary)] max-w-xl w-[92vw] shadow-2xl backdrop:bg-black/45">
+    <div class="p-5 flex flex-col gap-3">
+      <div class="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+        <div class="font-serif-cn font-bold text-base cn-wide">⌨️ 快捷键速查表（对齐 Final Cut Pro 操作习惯）</div>
+        <button type="button" @click="$refs.shortcutsDialog.close()" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] text-xs">关闭</button>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>播放 / 暂停</span><kbd class="font-mono-tech font-bold">Space</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>指针选择工具</span><kbd class="font-mono-tech font-bold">A / V</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>区间选择工具</span><kbd class="font-mono-tech font-bold">R</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>开关鼠标浏览擦写</span><kbd class="font-mono-tech font-bold">S</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>开关自动磁力吸附</span><kbd class="font-mono-tech font-bold">N</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>设入点 / 设出点</span><kbd class="font-mono-tech font-bold">I / O</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>取消当前选区</span><kbd class="font-mono-tech font-bold">X</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>一键适配全片时间线</span><kbd class="font-mono-tech font-bold">Shift + Z</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>以浏览线/播放头为轴缩放</span><kbd class="font-mono-tech font-bold">+/- 或双指捏合</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>逐帧微调（+Shift 步进 1 秒）</span><kbd class="font-mono-tech font-bold">← / →</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>打/删音量关键帧</span><kbd class="font-mono-tech font-bold">Option + 点音线</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>拖拽框选 / 多选片段</span><kbd class="font-mono-tech font-bold">空白拖拽 / Cmd+点</kbd></div>
+        <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/60 flex justify-between"><span>删除选中片段</span><kbd class="font-mono-tech font-bold">Delete / Backspace</kbd></div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Floating Volume / Keyframe Drag HUD -->
+  <div
+    x-show="volDragHint"
+    class="fixed z-50 px-2 py-1 rounded bg-[#1a2420] text-white font-mono-tech text-[11px] font-semibold shadow-lg pointer-events-none"
+    :style="volDragHint ? { left: volDragHint.x + 'px', top: volDragHint.y + 'px' } : {}"
+    x-text="volDragHint?.text || ''"
+  ></div>
+
+  <!-- Toast Notification -->
+  <div
+    x-show="toastMsg"
+    x-transition
+    class="fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium text-white max-w-md"
+    :class="toastType === 'error' ? 'bg-red-700' : 'bg-[#1f3b31]'"
+    x-text="toastMsg"
+  ></div>
+
+  <script src="/static/packaging.js?v=20261215i"></script>
+</body>
+</html>

@@ -254,14 +254,24 @@ def get_cache_stats(conn: Any, cfg: dict[str, Any]) -> dict[str, Any]:
     proxy_b, proxy_c = _dir_size_and_count(dirs["proxies"])
     whisper_b, whisper_c = _dir_size_and_count(dirs["whisper"])
     tmp_b, tmp_c = _dir_size_and_count(dirs["tmp"])
+    pkg_proj_b, pkg_proj_c = _dir_size_and_count(get_data_dir(cfg) / "cache" / "packaging_projects")
     db_b = db_path.stat().st_size if db_path.exists() else 0
+    ai_cache = {"total_bytes": 0, "total_count": 0}
+    try:
+        from audio_vault import get_ai_ephemeral_cache_stats
+
+        ai_cache = get_ai_ephemeral_cache_stats()
+    except Exception:
+        pass
     return {
         "thumbnails": {"bytes": thumb_b, "count": thumb_c},
         "proxies": {"bytes": proxy_b, "count": proxy_c},
         "whisper": {"bytes": whisper_b, "count": whisper_c},
-        "tmp": {"bytes": tmp_b, "count": tmp_c},
+        "tmp": {"bytes": tmp_b + int(ai_cache.get("total_bytes") or 0), "count": tmp_c + int(ai_cache.get("total_count") or 0)},
+        "packaging_projects": {"bytes": pkg_proj_b, "count": pkg_proj_c},
+        "ai_audio_cache": ai_cache,
         "vault_db": {"bytes": db_b},
-        "total_cache_bytes": thumb_b + proxy_b + whisper_b + tmp_b,
+        "total_cache_bytes": thumb_b + proxy_b + whisper_b + tmp_b + pkg_proj_b + int(ai_cache.get("total_bytes") or 0),
         "proxy_max_gb": float(cfg.get("storage", {}).get("proxy_max_gb", 50.0)),
     }
 
@@ -1301,7 +1311,8 @@ def _process_single_asset(
                 quality = {"sharpness_score": None, "brightness_score": None, "motion_score": None, "quality_issues": [], "status": "approved"}
 
     ai_status = "pending" if (cat["enable_ai"] and quality["status"] != "rejected") else "skipped"
-    dir_level1, dir_level2, semantic_path = extract_semantic_path(rel_path, source_abs, subfolder, cat["name"], cfg=cfg)
+    latest_cfg = get_runtime_config(conn, cfg)
+    dir_level1, dir_level2, semantic_path = extract_semantic_path(rel_path, source_abs, subfolder, cat["name"], cfg=latest_cfg)
 
     conn.execute(
         """

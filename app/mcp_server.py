@@ -24,7 +24,7 @@ import httpx
 
 SERVER_NAME = os.environ.get("MEDIAVAULT_SERVER_NAME", "").strip() or "mediavault"
 SITE_LABEL = os.environ.get("MEDIAVAULT_SITE_LABEL", "").strip() or "空影 MediaVault"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "2.0.0"
 _ENV_URL = os.environ.get("MEDIAVAULT_URL", "").strip()
 DEFAULT_URLS = [_ENV_URL] if _ENV_URL else ["http://127.0.0.1:8000"]
 _ACTIVE_BASE_URL: str | None = None
@@ -266,6 +266,224 @@ def _tool_vault_search(args: dict[str, Any]) -> dict[str, Any]:
     return {"content": [{"type": "text", "text": json.dumps(body, ensure_ascii=False, indent=2)}]}
 
 
+def _resolve_local_audio_path(item: dict[str, Any]) -> Path | None:
+    candidates: list[str] = []
+    if item.get("mac_path"):
+        candidates.append(str(item["mac_path"]))
+    rel = str(item.get("relative_path") or "").strip()
+    if rel:
+        candidates.append(rel)
+    for c in candidates:
+        p = Path(c).expanduser()
+        if p.exists() and p.is_file():
+            return p
+    return None
+
+
+def _tool_vault_audio_overview(args: dict[str, Any]) -> dict[str, Any]:
+    scope_mode = str(args.get("scope_mode") or "all").strip().lower()
+    code, body = _api_get("/api/audio/bootstrap", params={"scope_mode": scope_mode})
+    if code != 200 or not isinstance(body, dict):
+        raise RuntimeError(f"获取智能音频库概览失败 ({_resolve_base_url()}) HTTP {code}")
+    return {"content": [{"type": "text", "text": json.dumps(body, ensure_ascii=False, indent=2)}]}
+
+
+def _tool_vault_audio_search(args: dict[str, Any]) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "q": str(args.get("query") or "").strip(),
+        "scope_mode": str(args.get("scope_mode") or "all").strip().lower(),
+        "semantic": str(bool(args.get("semantic", True))).lower(),
+        "page": 1,
+        "page_size": max(1, min(50, int(args.get("limit") or 12))),
+    }
+    if str(args.get("audio_kind") or "").strip() in ("music", "sfx"):
+        params["audio_kind"] = str(args["audio_kind"]).strip()
+    if str(args.get("category") or "").strip():
+        params["category"] = str(args["category"]).strip()
+    if str(args.get("bpm_feel") or "").strip():
+        params["bpm_feel"] = str(args["bpm_feel"]).strip()
+    if args.get("instrumental_only"):
+        params["instrumental_only"] = "true"
+    if args.get("min_duration") is not None:
+        params["min_duration"] = float(args["min_duration"])
+    if args.get("max_duration") is not None:
+        params["max_duration"] = float(args["max_duration"])
+
+    code, body = _api_get("/api/audio/assets", params=params)
+    if code != 200 or not isinstance(body, dict):
+        raise RuntimeError(f"音频检索失败 HTTP {code}: {body}")
+
+    items_out = []
+    for it in body.get("items") or []:
+        items_out.append({
+            "id": it.get("id"),
+            "audio_kind": it.get("audio_kind"),
+            "category": it.get("category"),
+            "title_cn": it.get("title_cn"),
+            "filename": it.get("filename"),
+            "duration": it.get("duration"),
+            "bpm_feel": it.get("bpm_feel"),
+            "mood": it.get("mood"),
+            "summary": it.get("summary"),
+            "tags": it.get("tags") or [],
+            "scopes": it.get("scopes") or [],
+            "source_origin": it.get("source_origin"),
+            "mac_path": it.get("mac_path") or "",
+            "stream_url": it.get("stream_url") or "",
+        })
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "total": body.get("total", 0),
+                        "semantic_hits": body.get("semantic_hits", 0),
+                        "items": items_out,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            }
+        ]
+    }
+
+
+def _tool_vault_stage_audio(args: dict[str, Any]) -> dict[str, Any]:
+    raw_ids = args.get("audio_ids") or []
+    audio_ids = [int(x) for x in raw_ids]
+    if not audio_ids:
+        raise ValueError("audio_ids 不能为空")
+    target_dir = _is_safe_target_dir(str(args.get("target_dir") or ""))
+    target_dir.mkdir(parents=True, exist_ok=True)
+    mode = str(args.get("mode") or "copy").strip().lower()
+    if mode not in ("copy", "symlink"):
+        mode = "copy"
+    trim_to_first_mark = bool(args.get("trim_to_first_mark", False))
+    rename_map = args.get("rename_map") if isinstance(args.get("rename_map"), dict) else {}
+
+    base = _resolve_base_url()
+    staged: list[dict[str, Any]] = []
+    used_names: set[str] = set()
+
+    for aid in audio_ids:
+        code, body = _api_get(f"/api/audio/assets/{aid}")
+        if code != 200 or not isinstance(body, dict) or not body.get("item"):
+            raise RuntimeError(f"未找到音频 ID={aid} (HTTP {code})")
+        item = body["item"]
+        orig_name = str(item.get("filename") or f"audio_{aid}.mp3")
+        custom_name = str(rename_map.get(str(aid)) or rename_map.get(aid) or "").strip()
+        dst_name = _sanitize_filename(custom_name or orig_name)
+        if custom_name and Path(dst_name).suffix == "" and Path(orig_name).suffix:
+            dst_name += Path(orig_name).suffix
+
+        stem = Path(dst_name).stem
+        suffix = Path(dst_name).suffix or Path(orig_name).suffix
+        cand_name = dst_name
+        idx = 2
+        while cand_name in used_names:
+            cand_name = f"{stem}_{idx}{suffix}"
+            idx += 1
+        used_names.add(cand_name)
+
+        dst_path = target_dir / cand_name
+        local_src = _resolve_local_audio_path(item)
+        marks = item.get("marks") if isinstance(item.get("marks"), list) else []
+        trimmed_range = None
+
+        if trim_to_first_mark and marks:
+            first_m = marks[0]
+            t_in = float(first_m.get("in", 0.0))
+            t_out = float(first_m.get("out", 0.0))
+            ffmpeg_bin = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+            if t_out - t_in >= 0.1 and Path(ffmpeg_bin).exists():
+                src_input: Path | None = local_src
+                tmp_dl = target_dir / f".tmp_audio_{aid}{suffix}"
+                try:
+                    if src_input is None:
+                        with httpx.stream("GET", f"{base}/api/audio/stream/{aid}", timeout=60.0) as resp:
+                            if resp.status_code != 200:
+                                raise RuntimeError(f"下载音频流失败 HTTP {resp.status_code}")
+                            with tmp_dl.open("wb") as fh:
+                                for chunk in resp.iter_bytes(65536):
+                                    fh.write(chunk)
+                        src_input = tmp_dl
+                    cmd = [
+                        ffmpeg_bin, "-y",
+                        "-ss", f"{t_in:.3f}",
+                        "-to", f"{t_out:.3f}",
+                        "-i", str(src_input),
+                        str(dst_path),
+                    ]
+                    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                    if r.returncode != 0:
+                        raise RuntimeError(f"ffmpeg 裁剪音频失败: {r.stderr[-200:]}")
+                    trimmed_range = {"in": t_in, "out": t_out}
+                finally:
+                    tmp_dl.unlink(missing_ok=True)
+
+        if trimmed_range is None:
+            if local_src is not None:
+                if mode == "symlink":
+                    if dst_path.exists() or dst_path.is_symlink():
+                        dst_path.unlink()
+                    dst_path.symlink_to(local_src)
+                else:
+                    shutil.copy2(local_src, dst_path)
+            else:
+                with httpx.stream("GET", f"{base}/api/audio/stream/{aid}", timeout=60.0) as resp:
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"下载音频 ID={aid} 失败 HTTP {resp.status_code}")
+                    with dst_path.open("wb") as fh:
+                        for chunk in resp.iter_bytes(65536):
+                            fh.write(chunk)
+
+        staged.append({
+            "audio_id": aid,
+            "audio_kind": item.get("audio_kind"),
+            "category": item.get("category"),
+            "title_cn": item.get("title_cn"),
+            "filename": cand_name,
+            "staged_path": str(dst_path),
+            "source_mac_path": str(local_src) if local_src else "",
+            "duration": item.get("duration"),
+            "trimmed_range": trimmed_range,
+        })
+
+    manifest_path = target_dir / "vault_audio_manifest.json"
+    existing_entries: list[dict[str, Any]] = []
+    if manifest_path.exists():
+        try:
+            old_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(old_data, dict) and isinstance(old_data.get("items"), list):
+                existing_entries = old_data["items"]
+        except Exception:
+            existing_entries = []
+    by_file = {e.get("filename"): e for e in existing_entries if isinstance(e, dict) and e.get("filename")}
+    for s in staged:
+        by_file[s["filename"]] = s
+    manifest_path.write_text(json.dumps({"items": list(by_file.values())}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "ok": True,
+                        "target_dir": str(target_dir),
+                        "manifest_path": str(manifest_path),
+                        "staged_count": len(staged),
+                        "staged": staged,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            }
+        ]
+    }
+
+
 def _tool_vault_get_asset(args: dict[str, Any]) -> dict[str, Any]:
     asset_id = int(args["asset_id"])
     item = _get_asset_detail(asset_id)
@@ -472,10 +690,446 @@ def _tool_vault_rebuild_semantic_index(args: dict[str, Any]) -> dict[str, Any]:
         if code != 200:
             raise RuntimeError(f"触发语义索引构建失败 HTTP {code}: {body}")
         return {"content": [{"type": "text", "text": json.dumps(body, ensure_ascii=False, indent=2)}]}
+
+
+def _resolve_local_audio_path(item: dict[str, Any]) -> Path | None:
+    candidates: list[str] = []
+    if item.get("mac_path"):
+        candidates.append(str(item["mac_path"]))
+    rel = str(item.get("relative_path") or "").strip()
+    if rel:
+        candidates.append(rel)
+    for c in candidates:
+        p = Path(c).expanduser()
+        if p.exists() and p.is_file():
+            return p
+    return None
+
+
+def _tool_vault_audio_overview(args: dict[str, Any]) -> dict[str, Any]:
+    scope_mode = str(args.get("scope_mode") or "all").strip().lower()
+    code, body = _api_get("/api/audio/bootstrap", params={"scope_mode": scope_mode})
+    if code != 200 or not isinstance(body, dict):
+        raise RuntimeError(f"获取智能音频库概览失败 ({_resolve_base_url()}) HTTP {code}")
+    return {"content": [{"type": "text", "text": json.dumps(body, ensure_ascii=False, indent=2)}]}
+
+
+def _tool_vault_audio_search(args: dict[str, Any]) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "q": str(args.get("query") or "").strip(),
+        "scope_mode": str(args.get("scope_mode") or "all").strip().lower(),
+        "semantic": str(bool(args.get("semantic", True))).lower(),
+        "page": 1,
+        "page_size": max(1, min(50, int(args.get("limit") or 12))),
+    }
+    if str(args.get("audio_kind") or "").strip() in ("music", "sfx"):
+        params["audio_kind"] = str(args["audio_kind"]).strip()
+    if str(args.get("category") or "").strip():
+        params["category"] = str(args["category"]).strip()
+    if str(args.get("bpm_feel") or "").strip():
+        params["bpm_feel"] = str(args["bpm_feel"]).strip()
+    if args.get("instrumental_only"):
+        params["instrumental_only"] = "true"
+    if args.get("min_duration") is not None:
+        params["min_duration"] = float(args["min_duration"])
+    if args.get("max_duration") is not None:
+        params["max_duration"] = float(args["max_duration"])
+
+    code, body = _api_get("/api/audio/assets", params=params)
+    if code != 200 or not isinstance(body, dict):
+        raise RuntimeError(f"音频检索失败 HTTP {code}: {body}")
+
+    items_out = []
+    for it in body.get("items") or []:
+        items_out.append({
+            "id": it.get("id"),
+            "audio_kind": it.get("audio_kind"),
+            "category": it.get("category"),
+            "title_cn": it.get("title_cn"),
+            "filename": it.get("filename"),
+            "duration": it.get("duration"),
+            "bpm_feel": it.get("bpm_feel"),
+            "mood": it.get("mood"),
+            "summary": it.get("summary"),
+            "tags": it.get("tags") or [],
+            "scopes": it.get("scopes") or [],
+            "source_origin": it.get("source_origin"),
+            "mac_path": it.get("mac_path") or "",
+            "stream_url": it.get("stream_url") or "",
+        })
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "total": body.get("total", 0),
+                        "semantic_hits": body.get("semantic_hits", 0),
+                        "items": items_out,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            }
+        ]
+    }
+
+
+def _tool_vault_stage_audio(args: dict[str, Any]) -> dict[str, Any]:
+    raw_ids = args.get("audio_ids") or []
+    audio_ids = [int(x) for x in raw_ids]
+    if not audio_ids:
+        raise ValueError("audio_ids 不能为空")
+    target_dir = _is_safe_target_dir(str(args.get("target_dir") or ""))
+    target_dir.mkdir(parents=True, exist_ok=True)
+    mode = str(args.get("mode") or "copy").strip().lower()
+    if mode not in ("copy", "symlink"):
+        mode = "copy"
+    trim_to_first_mark = bool(args.get("trim_to_first_mark", False))
+    rename_map = args.get("rename_map") if isinstance(args.get("rename_map"), dict) else {}
+
+    base = _resolve_base_url()
+    staged: list[dict[str, Any]] = []
+    used_names: set[str] = set()
+
+    for aid in audio_ids:
+        code, body = _api_get(f"/api/audio/assets/{aid}")
+        if code != 200 or not isinstance(body, dict) or not body.get("item"):
+            raise RuntimeError(f"未找到音频 ID={aid} (HTTP {code})")
+        item = body["item"]
+        orig_name = str(item.get("filename") or f"audio_{aid}.mp3")
+        custom_name = str(rename_map.get(str(aid)) or rename_map.get(aid) or "").strip()
+        dst_name = _sanitize_filename(custom_name or orig_name)
+        if custom_name and Path(dst_name).suffix == "" and Path(orig_name).suffix:
+            dst_name += Path(orig_name).suffix
+
+        stem = Path(dst_name).stem
+        suffix = Path(dst_name).suffix or Path(orig_name).suffix
+        cand_name = dst_name
+        idx = 2
+        while cand_name in used_names:
+            cand_name = f"{stem}_{idx}{suffix}"
+            idx += 1
+        used_names.add(cand_name)
+
+        dst_path = target_dir / cand_name
+        local_src = _resolve_local_audio_path(item)
+        marks = item.get("marks") if isinstance(item.get("marks"), list) else []
+        trimmed_range = None
+
+        if trim_to_first_mark and marks:
+            first_m = marks[0]
+            t_in = float(first_m.get("in", 0.0))
+            t_out = float(first_m.get("out", 0.0))
+            ffmpeg_bin = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+            if t_out - t_in >= 0.1 and Path(ffmpeg_bin).exists():
+                src_input: Path | None = local_src
+                tmp_dl = target_dir / f".tmp_audio_{aid}{suffix}"
+                try:
+                    if src_input is None:
+                        with httpx.stream("GET", f"{base}/api/audio/stream/{aid}", timeout=60.0) as resp:
+                            if resp.status_code != 200:
+                                raise RuntimeError(f"下载音频流失败 HTTP {resp.status_code}")
+                            with tmp_dl.open("wb") as fh:
+                                for chunk in resp.iter_bytes(65536):
+                                    fh.write(chunk)
+                        src_input = tmp_dl
+                    cmd = [
+                        ffmpeg_bin, "-y",
+                        "-ss", f"{t_in:.3f}",
+                        "-to", f"{t_out:.3f}",
+                        "-i", str(src_input),
+                        str(dst_path),
+                    ]
+                    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                    if r.returncode != 0:
+                        raise RuntimeError(f"ffmpeg 裁剪音频失败: {r.stderr[-200:]}")
+                    trimmed_range = {"in": t_in, "out": t_out}
+                finally:
+                    tmp_dl.unlink(missing_ok=True)
+
+        if trimmed_range is None:
+            if local_src is not None:
+                if mode == "symlink":
+                    if dst_path.exists() or dst_path.is_symlink():
+                        dst_path.unlink()
+                    dst_path.symlink_to(local_src)
+                else:
+                    shutil.copy2(local_src, dst_path)
+            else:
+                with httpx.stream("GET", f"{base}/api/audio/stream/{aid}", timeout=60.0) as resp:
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"下载音频 ID={aid} 失败 HTTP {resp.status_code}")
+                    with dst_path.open("wb") as fh:
+                        for chunk in resp.iter_bytes(65536):
+                            fh.write(chunk)
+
+        staged.append({
+            "audio_id": aid,
+            "audio_kind": item.get("audio_kind"),
+            "category": item.get("category"),
+            "title_cn": item.get("title_cn"),
+            "filename": cand_name,
+            "staged_path": str(dst_path),
+            "source_mac_path": str(local_src) if local_src else "",
+            "duration": item.get("duration"),
+            "trimmed_range": trimmed_range,
+        })
+
+    manifest_path = target_dir / "vault_audio_manifest.json"
+    existing_entries: list[dict[str, Any]] = []
+    if manifest_path.exists():
+        try:
+            old_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(old_data, dict) and isinstance(old_data.get("items"), list):
+                existing_entries = old_data["items"]
+        except Exception:
+            existing_entries = []
+    by_file = {e.get("filename"): e for e in existing_entries if isinstance(e, dict) and e.get("filename")}
+    for s in staged:
+        by_file[s["filename"]] = s
+    manifest_path.write_text(json.dumps({"items": list(by_file.values())}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "ok": True,
+                        "target_dir": str(target_dir),
+                        "manifest_path": str(manifest_path),
+                        "staged_count": len(staged),
+                        "staged": staged,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            }
+        ]
+    }
     code, body = _api_get("/api/semantic/status")
     if code != 200:
         raise RuntimeError(f"获取语义索引状态失败 HTTP {code}: {body}")
     return {"content": [{"type": "text", "text": json.dumps(body, ensure_ascii=False, indent=2)}]}
+
+
+def _resolve_local_audio_path(item: dict[str, Any]) -> Path | None:
+    candidates: list[str] = []
+    if item.get("mac_path"):
+        candidates.append(str(item["mac_path"]))
+    rel = str(item.get("relative_path") or "").strip()
+    if rel:
+        candidates.append(rel)
+    for c in candidates:
+        p = Path(c).expanduser()
+        if p.exists() and p.is_file():
+            return p
+    return None
+
+
+def _tool_vault_audio_overview(args: dict[str, Any]) -> dict[str, Any]:
+    scope_mode = str(args.get("scope_mode") or "all").strip().lower()
+    code, body = _api_get("/api/audio/bootstrap", params={"scope_mode": scope_mode})
+    if code != 200 or not isinstance(body, dict):
+        raise RuntimeError(f"获取智能音频库概览失败 ({_resolve_base_url()}) HTTP {code}")
+    return {"content": [{"type": "text", "text": json.dumps(body, ensure_ascii=False, indent=2)}]}
+
+
+def _tool_vault_audio_search(args: dict[str, Any]) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "q": str(args.get("query") or "").strip(),
+        "scope_mode": str(args.get("scope_mode") or "all").strip().lower(),
+        "semantic": str(bool(args.get("semantic", True))).lower(),
+        "page": 1,
+        "page_size": max(1, min(50, int(args.get("limit") or 12))),
+    }
+    if str(args.get("audio_kind") or "").strip() in ("music", "sfx"):
+        params["audio_kind"] = str(args["audio_kind"]).strip()
+    if str(args.get("category") or "").strip():
+        params["category"] = str(args["category"]).strip()
+    if str(args.get("bpm_feel") or "").strip():
+        params["bpm_feel"] = str(args["bpm_feel"]).strip()
+    if args.get("instrumental_only"):
+        params["instrumental_only"] = "true"
+    if args.get("min_duration") is not None:
+        params["min_duration"] = float(args["min_duration"])
+    if args.get("max_duration") is not None:
+        params["max_duration"] = float(args["max_duration"])
+
+    code, body = _api_get("/api/audio/assets", params=params)
+    if code != 200 or not isinstance(body, dict):
+        raise RuntimeError(f"音频检索失败 HTTP {code}: {body}")
+
+    items_out = []
+    for it in body.get("items") or []:
+        items_out.append({
+            "id": it.get("id"),
+            "audio_kind": it.get("audio_kind"),
+            "category": it.get("category"),
+            "title_cn": it.get("title_cn"),
+            "filename": it.get("filename"),
+            "duration": it.get("duration"),
+            "bpm_feel": it.get("bpm_feel"),
+            "mood": it.get("mood"),
+            "summary": it.get("summary"),
+            "tags": it.get("tags") or [],
+            "scopes": it.get("scopes") or [],
+            "source_origin": it.get("source_origin"),
+            "mac_path": it.get("mac_path") or "",
+            "stream_url": it.get("stream_url") or "",
+        })
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "total": body.get("total", 0),
+                        "semantic_hits": body.get("semantic_hits", 0),
+                        "items": items_out,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            }
+        ]
+    }
+
+
+def _tool_vault_stage_audio(args: dict[str, Any]) -> dict[str, Any]:
+    raw_ids = args.get("audio_ids") or []
+    audio_ids = [int(x) for x in raw_ids]
+    if not audio_ids:
+        raise ValueError("audio_ids 不能为空")
+    target_dir = _is_safe_target_dir(str(args.get("target_dir") or ""))
+    target_dir.mkdir(parents=True, exist_ok=True)
+    mode = str(args.get("mode") or "copy").strip().lower()
+    if mode not in ("copy", "symlink"):
+        mode = "copy"
+    trim_to_first_mark = bool(args.get("trim_to_first_mark", False))
+    rename_map = args.get("rename_map") if isinstance(args.get("rename_map"), dict) else {}
+
+    base = _resolve_base_url()
+    staged: list[dict[str, Any]] = []
+    used_names: set[str] = set()
+
+    for aid in audio_ids:
+        code, body = _api_get(f"/api/audio/assets/{aid}")
+        if code != 200 or not isinstance(body, dict) or not body.get("item"):
+            raise RuntimeError(f"未找到音频 ID={aid} (HTTP {code})")
+        item = body["item"]
+        orig_name = str(item.get("filename") or f"audio_{aid}.mp3")
+        custom_name = str(rename_map.get(str(aid)) or rename_map.get(aid) or "").strip()
+        dst_name = _sanitize_filename(custom_name or orig_name)
+        if custom_name and Path(dst_name).suffix == "" and Path(orig_name).suffix:
+            dst_name += Path(orig_name).suffix
+
+        stem = Path(dst_name).stem
+        suffix = Path(dst_name).suffix or Path(orig_name).suffix
+        cand_name = dst_name
+        idx = 2
+        while cand_name in used_names:
+            cand_name = f"{stem}_{idx}{suffix}"
+            idx += 1
+        used_names.add(cand_name)
+
+        dst_path = target_dir / cand_name
+        local_src = _resolve_local_audio_path(item)
+        marks = item.get("marks") if isinstance(item.get("marks"), list) else []
+        trimmed_range = None
+
+        if trim_to_first_mark and marks:
+            first_m = marks[0]
+            t_in = float(first_m.get("in", 0.0))
+            t_out = float(first_m.get("out", 0.0))
+            ffmpeg_bin = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+            if t_out - t_in >= 0.1 and Path(ffmpeg_bin).exists():
+                src_input: Path | None = local_src
+                tmp_dl = target_dir / f".tmp_audio_{aid}{suffix}"
+                try:
+                    if src_input is None:
+                        with httpx.stream("GET", f"{base}/api/audio/stream/{aid}", timeout=60.0) as resp:
+                            if resp.status_code != 200:
+                                raise RuntimeError(f"下载音频流失败 HTTP {resp.status_code}")
+                            with tmp_dl.open("wb") as fh:
+                                for chunk in resp.iter_bytes(65536):
+                                    fh.write(chunk)
+                        src_input = tmp_dl
+                    cmd = [
+                        ffmpeg_bin, "-y",
+                        "-ss", f"{t_in:.3f}",
+                        "-to", f"{t_out:.3f}",
+                        "-i", str(src_input),
+                        str(dst_path),
+                    ]
+                    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                    if r.returncode != 0:
+                        raise RuntimeError(f"ffmpeg 裁剪音频失败: {r.stderr[-200:]}")
+                    trimmed_range = {"in": t_in, "out": t_out}
+                finally:
+                    tmp_dl.unlink(missing_ok=True)
+
+        if trimmed_range is None:
+            if local_src is not None:
+                if mode == "symlink":
+                    if dst_path.exists() or dst_path.is_symlink():
+                        dst_path.unlink()
+                    dst_path.symlink_to(local_src)
+                else:
+                    shutil.copy2(local_src, dst_path)
+            else:
+                with httpx.stream("GET", f"{base}/api/audio/stream/{aid}", timeout=60.0) as resp:
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"下载音频 ID={aid} 失败 HTTP {resp.status_code}")
+                    with dst_path.open("wb") as fh:
+                        for chunk in resp.iter_bytes(65536):
+                            fh.write(chunk)
+
+        staged.append({
+            "audio_id": aid,
+            "audio_kind": item.get("audio_kind"),
+            "category": item.get("category"),
+            "title_cn": item.get("title_cn"),
+            "filename": cand_name,
+            "staged_path": str(dst_path),
+            "source_mac_path": str(local_src) if local_src else "",
+            "duration": item.get("duration"),
+            "trimmed_range": trimmed_range,
+        })
+
+    manifest_path = target_dir / "vault_audio_manifest.json"
+    existing_entries: list[dict[str, Any]] = []
+    if manifest_path.exists():
+        try:
+            old_data = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(old_data, dict) and isinstance(old_data.get("items"), list):
+                existing_entries = old_data["items"]
+        except Exception:
+            existing_entries = []
+    by_file = {e.get("filename"): e for e in existing_entries if isinstance(e, dict) and e.get("filename")}
+    for s in staged:
+        by_file[s["filename"]] = s
+    manifest_path.write_text(json.dumps({"items": list(by_file.values())}, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "content": [
+            {
+                "type": "text",
+                "text": json.dumps(
+                    {
+                        "ok": True,
+                        "target_dir": str(target_dir),
+                        "manifest_path": str(manifest_path),
+                        "staged_count": len(staged),
+                        "staged": staged,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+            }
+        ]
+    }
 
 
 TOOLS: list[dict[str, Any]] = [
@@ -582,6 +1236,53 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "vault_audio_overview",
+        "description": f"Get an overview of the Smart Audio Vault (music & SFX taxonomy counts, origins, and storage status) linked with {SITE_LABEL}.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scope_mode": {"type": "string", "enum": ["all", "common"], "default": "all"},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vault_audio_search",
+        "description": f"Search BGM music and SFX sound effects in {SITE_LABEL} Smart Audio Vault using hybrid lexical + semantic search.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Chinese/English description of mood, instrument, or SFX, e.g. '古琴空灵铺底' or '清脆转场嗖声'"},
+                "audio_kind": {"type": "string", "enum": ["music", "sfx"], "description": "Filter by background music or sound effect"},
+                "category": {"type": "string", "description": "Exact standard 10+10 taxonomy category name"},
+                "scope_mode": {"type": "string", "enum": ["all", "common"], "default": "all"},
+                "bpm_feel": {"type": "string", "enum": ["慢速", "中速", "快速"]},
+                "instrumental_only": {"type": "boolean", "default": False},
+                "min_duration": {"type": "number"},
+                "max_duration": {"type": "number"},
+                "semantic": {"type": "boolean", "default": True},
+                "limit": {"type": "integer", "default": 12, "minimum": 1, "maximum": 50},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "vault_stage_audio",
+        "description": f"Copy or symlink selected music/SFX audio files from {SITE_LABEL} Smart Audio Vault into a target shot or edit directory (e.g. <shot_dir>/assets/sfx/).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "audio_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1},
+                "target_dir": {"type": "string", "description": "Absolute target directory path"},
+                "mode": {"type": "string", "enum": ["copy", "symlink"], "default": "copy"},
+                "rename_map": {"type": "object", "additionalProperties": {"type": "string"}},
+                "trim_to_first_mark": {"type": "boolean", "default": False},
+            },
+            "required": ["audio_ids", "target_dir"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 TOOL_HANDLERS = {
@@ -591,6 +1292,9 @@ TOOL_HANDLERS = {
     "vault_inspect_thumbs": _tool_vault_inspect_thumbs,
     "vault_stage_assets": _tool_vault_stage_assets,
     "vault_rebuild_semantic_index": _tool_vault_rebuild_semantic_index,
+    "vault_audio_overview": _tool_vault_audio_overview,
+    "vault_audio_search": _tool_vault_audio_search,
+    "vault_stage_audio": _tool_vault_stage_audio,
 }
 
 

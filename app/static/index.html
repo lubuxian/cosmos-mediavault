@@ -234,6 +234,26 @@
 
             <div class="flex items-center gap-2 shrink-0">
               <button
+                x-show="audioPluginEnabled"
+                type="button"
+                @click="openAudioVaultTab()"
+                class="jade-btn px-3 py-1 rounded-xl text-xs font-semibold tracking-wider shadow-sm flex items-center gap-1.5 whitespace-nowrap"
+                title="在新标签页打开智能音频库（本地音效/音乐、开源曲库检索、AI 文案配乐生成）"
+              >
+                <span>🎵</span>
+                <span>智能音频库</span>
+              </button>
+              <button
+                x-show="packagingPluginEnabled"
+                type="button"
+                @click="openPackagingTab()"
+                class="px-3 py-1 rounded-xl text-xs font-semibold tracking-wider shadow-sm flex items-center gap-1.5 whitespace-nowrap border border-white/25 bg-black/35 text-white hover:border-[var(--accent-seal)] transition"
+                title="在新标签页打开 AI 智能包装工作台（声画同步配乐/音效、防爆音闪避混音、FCP 回批）"
+              >
+                <span>🎬</span>
+                <span>AI 智能包装</span>
+              </button>
+              <button
                 type="button"
                 @click="openSettingsModal('branding')"
                 class="hidden sm:inline-flex px-2.5 py-1 rounded-xl border border-white/20 bg-white/10 text-white/85 hover:bg-white/20 text-xs transition"
@@ -360,6 +380,25 @@
 
           <!-- Status Queue & View Mode Controls -->
           <div class="flex items-center gap-1.5 sm:gap-2 flex-wrap w-full sm:w-auto">
+            <button
+              x-show="!showBanner && audioPluginEnabled"
+              type="button"
+              @click="openAudioVaultTab()"
+              class="jade-btn px-2.5 py-1.5 rounded-xl text-xs font-semibold tracking-wider whitespace-nowrap transition"
+              title="在新标签页打开智能音频库"
+            >
+              🎵 音频库
+            </button>
+            <button
+              x-show="!showBanner && packagingPluginEnabled"
+              type="button"
+              @click="openPackagingTab()"
+              class="px-2.5 py-1.5 rounded-xl text-xs font-semibold tracking-wider whitespace-nowrap transition border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-seal)]"
+              title="在新标签页打开 AI 智能包装工作台"
+            >
+              🎬 智能包装
+            </button>
+
             <button
               type="button"
               @click="toggleFavoritesView()"
@@ -3164,8 +3203,9 @@
               <span x-show="cacheStats._helper_cache" class="text-[9px] text-[var(--accent-jade)] block">含 Mac 本机</span>
             </div>
             <div class="p-2 rounded-xl bg-[var(--bg-muted)]" :title="cacheStats.tmp?.path || 'data/cache/tmp'">
-              <div class="text-[11px] opacity-65">临时工作区</div>
+              <div class="text-[11px] opacity-65">临时/AI音频缓存</div>
               <div class="font-mono-tech font-bold mt-0.5" x-text="formatBytes(cacheStats.tmp?.bytes || 0)"></div>
+              <span x-show="(cacheStats.tmp?.ai_audio_cache?.bytes || 0) > 0" class="text-[9px] text-[var(--accent-seal)] block" x-text="'含AI临时 ' + formatBytes(cacheStats.tmp?.ai_audio_cache?.bytes || 0)"></span>
             </div>
             <div class="p-2 rounded-xl bg-[var(--bg-muted)]">
               <div class="text-[11px] opacity-65">核心库</div>
@@ -3243,6 +3283,183 @@
               <button type="button" @click="settingsForm.paths.mounts.splice(idx, 1)" class="sm:col-span-1 text-red-400 py-1">✕</button>
             </div>
           </template>
+        </div>
+
+        <!-- Smart Audio Vault Extension Plugin -->
+        <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="font-semibold">🎵 智能音频库拓展插件（音乐与音效独立工作台）</div>
+              <div class="text-[11px] opacity-65">开启后在顶部横幅显示「智能音频库」入口；支持本地音乐音效归档、开源曲库检索与 AI 配乐生成</div>
+            </div>
+            <label class="inline-flex items-center gap-1.5 text-xs font-medium shrink-0 cursor-pointer">
+              <input type="checkbox" x-model="settingsForm.audio_plugin.enabled" class="rounded" />
+              <span>启用插件</span>
+            </label>
+          </div>
+
+          <div class="p-3 rounded-xl bg-[var(--bg-muted)]/60 border border-[var(--border-subtle)] flex flex-col gap-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="text-xs font-semibold">音频识音与 AI 配乐接口模式</span>
+              <div class="inline-flex rounded-lg border border-[var(--border-subtle)] overflow-hidden text-[11px]">
+                <button
+                  type="button"
+                  @click="settingsForm.audio_plugin.ai_mode = 'global'"
+                  :class="settingsForm.audio_plugin.ai_mode !== 'custom' ? 'seal-btn font-semibold' : 'bg-[var(--bg-elevated)] opacity-80'"
+                  class="px-3 py-1 transition"
+                >
+                  🔗 复用系统全局 API（默认）
+                </button>
+                <button
+                  type="button"
+                  @click="settingsForm.audio_plugin.ai_mode = 'custom'"
+                  :class="settingsForm.audio_plugin.ai_mode === 'custom' ? 'seal-btn font-semibold' : 'bg-[var(--bg-elevated)] opacity-80'"
+                  class="px-3 py-1 transition"
+                >
+                  🔑 使用单独 API
+                </button>
+              </div>
+            </div>
+
+            <div x-show="settingsForm.audio_plugin.ai_mode !== 'custom'" class="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span class="leading-relaxed opacity-90" x-text="globalAudioSummaryText()"></span>
+              <button
+                type="button"
+                @click="scrollSettingsToTop()"
+                class="px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[11px] font-medium shrink-0"
+              >
+                ↑ 前往修改全局 API
+              </button>
+            </div>
+
+            <div x-show="settingsForm.audio_plugin.ai_mode === 'custom'" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+              <div>
+                <label class="block text-[11px] opacity-70 mb-1">独立接口协议</label>
+                <select
+                  x-model="settingsForm.audio_plugin.custom_ai.provider"
+                  @change="if (settingsForm.audio_plugin.custom_ai.provider === 'gemini' && settingsForm.audio_plugin.custom_ai.base_url.includes('aliyuncs')) { settingsForm.audio_plugin.custom_ai.base_url = 'https://generativelanguage.googleapis.com/v1beta'; settingsForm.audio_plugin.custom_ai.model = 'gemini-3.5-flash-lite'; } else if (settingsForm.audio_plugin.custom_ai.provider === 'openai_compat' && settingsForm.audio_plugin.custom_ai.base_url.includes('googleapis')) { settingsForm.audio_plugin.custom_ai.base_url = 'https://dashscope.aliyuncs.com/compatible-mode/v1'; settingsForm.audio_plugin.custom_ai.model = 'qwen-vl-plus'; }"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs"
+                >
+                  <option value="gemini">Google Gemini 原生协议（支持听音命名 + Lyria 3.5 配乐）</option>
+                  <option value="openai_compat">OpenAI 兼容协议（支持检索翻译、分类命名与文案统筹）</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-[11px] opacity-70 mb-1">独立分析模型名称</label>
+                <input
+                  type="text"
+                  x-model="settingsForm.audio_plugin.custom_ai.model"
+                  placeholder="gemini-3.5-flash-lite"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-xs"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] opacity-70 mb-1">独立 Base URL</label>
+                <input
+                  type="text"
+                  x-model="settingsForm.audio_plugin.custom_ai.base_url"
+                  placeholder="https://generativelanguage.googleapis.com/v1beta"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-xs"
+                />
+              </div>
+              <div>
+                <label class="block text-[11px] opacity-70 mb-1">
+                  独立 API Key
+                  <span class="opacity-65" x-show="settingsMeta.audio_custom_key_masked" x-text="'（已配置: ' + settingsMeta.audio_custom_key_masked + '）'"></span>
+                </label>
+                <input
+                  type="password"
+                  x-model="settingsForm.audio_plugin.custom_ai.api_key"
+                  :placeholder="settingsMeta.audio_custom_key_masked ? ('已保存: ' + settingsMeta.audio_custom_key_masked + '（留空保持不变）') : '填写音频插件专用 API Key'"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] opacity-70 mb-1">本机音频归档根目录（留空默认存在数据目录 audio_vault）</label>
+              <div class="flex items-center gap-2">
+                <input
+                  type="text"
+                  x-model="settingsForm.audio_plugin.local_root"
+                  :placeholder="settingsMeta.audio_vault_rel || '默认自动创建 data/audio_vault'"
+                  class="flex-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+                />
+                <span class="shrink-0 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]" :class="settingsMeta.audio_vault_writable ? 'text-emerald-600' : 'text-amber-600'" x-text="settingsMeta.audio_vault_writable ? '可写就绪' : '待创建'"></span>
+              </div>
+            </div>
+            <div>
+              <label class="block text-[11px] opacity-70 mb-1">Freesound API Key（可选 · 扩展专业音效检索）</label>
+              <input
+                type="password"
+                x-model="settingsForm.audio_plugin.freesound_api_key"
+                :placeholder="settingsMeta.freesound_masked ? ('已保存: ' + settingsMeta.freesound_masked + '（留空保持不变）') : '不填也可直接使用 Openverse + Wikimedia 免Key检索'"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+              />
+            </div>
+            <div>
+              <label class="block text-[11px] opacity-70 mb-1">Jamendo Client ID（可选 · 扩展免版税独立配乐）</label>
+              <input
+                type="password"
+                x-model="settingsForm.audio_plugin.jamendo_client_id"
+                :placeholder="settingsMeta.jamendo_masked ? ('已保存: ' + settingsMeta.jamendo_masked + '（留空保持不变）') : '可选，填写后并行检索 Jamendo 音乐库'"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- AI Packaging Extension Plugin -->
+        <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-semibold text-sm flex items-center gap-2">
+                <span>🎬 AI 智能包装拓展插件</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-700">智能音频包装</span>
+              </div>
+              <div class="text-[11px] opacity-65">720p 参考片声画同步配乐/音效、实时 VU 防爆音闪避混音、FCPXML 原生角色回批与 AI 临时缓存自动清理</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <button
+                type="button"
+                @click="openPackagingTab()"
+                class="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[11px] font-semibold"
+              >
+                打开智能包装台 ↗
+              </button>
+              <label class="flex items-center gap-1.5 text-xs font-medium cursor-pointer select-none">
+                <input type="checkbox" x-model="settingsForm.packaging_plugin.enabled" class="rounded" />
+                <span>启用入口</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-[11px] opacity-70 mb-1">AI 生成草稿与包装临时缓存自动清理周期（小时）</label>
+              <input
+                type="number"
+                min="1"
+                max="168"
+                step="1"
+                x-model.number="settingsForm.packaging_plugin.auto_cache_cleanup_hours"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+              />
+            </div>
+            <div>
+              <label class="block text-[11px] opacity-70 mb-1">AI 临时音频草稿总缓存上限（MB，超出按最旧自动淘汰）</label>
+              <input
+                type="number"
+                min="50"
+                max="2048"
+                step="50"
+                x-model.number="settingsForm.packaging_plugin.max_cache_mb"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+              />
+            </div>
+          </div>
         </div>
 
         <div class="flex items-center justify-between gap-3 pt-1">

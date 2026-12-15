@@ -249,5 +249,27 @@ def get_default_config() -> dict[str, Any]:
                 "port": 18923,
                 "allowed_origins": ["*"],
             },
+            "audio_plugin": {
+                "enabled": True,
+                "default_scope": "all",
+                "multi_channel_enabled": False,
+                "local_root": "",
+                "ai_mode": "global",
+                "custom_ai": {
+                    "provider": "gemini",
+                    "base_url": "https://generativelanguage.googleapis.com/v1beta",
+                    "api_key": "",
+                    "model": "gemini-3.5-flash-lite",
+                },
+                "music_model_clip": "lyria-3-clip-preview",
+                "music_model_full": "lyria-3.5",
+                "freesound_api_key": "",
+                "jamendo_client_id": "",
+            },
+            "packaging_plugin": {
+                "enabled": True,
+                "auto_cache_cleanup_hours": 12,
+                "max_cache_mb": 400,
+            },
         }
     )

@@ -28,13 +28,15 @@ function mediaVaultApp() {
   return {
     site: { name: "空影", owner_name: "虚空光影", slogan: "个人IP历史素材管理平台 · 保持好奇 披荆斩棘", default_theme: "light", show_brand_watermark: true, branding_versions: {} },
     theme: "light",
-    appVersion: "1.1.1",
+    appVersion: "2.0.0",
     updateInfo: null,
     updateChecking: false,
     updateApplying: false,
     updateRestarting: false,
     brandingUploading: { avatar: false, banner: false, logo: false },
     showBanner: true,
+    audioPluginEnabled: true,
+    packagingPluginEnabled: true,
     isMobileClient: typeof window !== "undefined" && (
       /iPhone|iPad|iPod|Android|Mobile|HarmonyOS/i.test(navigator.userAgent || "") ||
       (navigator.maxTouchPoints > 1 && /Mac/i.test(navigator.platform || navigator.userAgent || "")) ||
@@ -155,6 +157,7 @@ function mediaVaultApp() {
     jobCancelRequested: false,
     jobRollbackOnCancel: false,
     jobAbortController: null,
+    activeMacWorkerConfig: null,
     jobCancelDialogState: { title: "", createdCount: 0, pendingCount: 0, queuedJobsCount: 0, canRollback: false, busy: false },
     activeJobSource: "server",
     jobHistory: [],
@@ -224,12 +227,38 @@ function mediaVaultApp() {
       },
       storage: { proxy_max_gb: 50 },
       paths: { mounts: [] },
+      audio_plugin: {
+        enabled: true,
+        default_scope: "all",
+        multi_channel_enabled: false,
+        local_root: "",
+        ai_mode: "global",
+        custom_ai: { provider: "gemini", base_url: "https://generativelanguage.googleapis.com/v1beta", api_key: "", model: "gemini-3.5-flash-lite" },
+        music_model_clip: "lyria-3-clip-preview",
+        music_model_full: "lyria-3.5",
+        freesound_api_key: "",
+        jamendo_client_id: "",
+      },
+      packaging_plugin: {
+        enabled: true,
+        auto_cache_cleanup_hours: 12,
+        max_cache_mb: 400,
+      },
     },
     asrWordsForm: { positiveStr: "好的, 可以, 过了, 保一条, 漂亮, 行", negativeStr: "不行, 没用, 废了, 重拍, 再来一条, 重来, 算了" },
     scannerStopwordsStr: "",
     activePromptTab: "image_vision",
     defaultAiPrompts: { image_vision: "", video_vision: "", chat_assistant: "", include_voice_in_vision: false },
-    settingsMeta: { gemini_masked: "", gemini_from_env: false, openai_masked: "" },
+    settingsMeta: {
+      gemini_masked: "",
+      gemini_from_env: false,
+      openai_masked: "",
+      audio_custom_key_masked: "",
+      freesound_masked: "",
+      jamendo_masked: "",
+      audio_vault_rel: "data/audio_vault",
+      audio_vault_writable: false,
+    },
     availableModels: [],
     modelFetchMsg: "",
     modelFetchLoading: false,
@@ -621,6 +650,12 @@ function mediaVaultApp() {
       this.categories = data.categories || [];
       this.stats = data.stats || {};
       this.clientConfig = data.client || this.clientConfig;
+      if (data.audio_plugin !== undefined) {
+        this.audioPluginEnabled = Boolean(data.audio_plugin.enabled);
+      }
+      if (data.packaging_plugin !== undefined) {
+        this.packagingPluginEnabled = Boolean(data.packaging_plugin.enabled);
+      }
       if (data.sync_signature) {
         this._liveSyncSignature = data.sync_signature;
       }
@@ -2115,6 +2150,7 @@ function mediaVaultApp() {
     _finishMacJobCleanup() {
       this.browserJobRunning = false;
       this.jobAbortController = null;
+      this.activeMacWorkerConfig = null;
       if (this.jobCancelRequested) {
         this.macJobQueue = [];
         this.jobCancelRequested = false;
@@ -2181,6 +2217,7 @@ function mediaVaultApp() {
         const cfgResp = await fetch("/api/worker/config", { signal: abortSignal });
         if (!cfgResp.ok) throw new Error("读取本地配置失败");
         const cfgData = await cfgResp.json();
+        this.activeMacWorkerConfig = cfgData.config;
         const cat = (cfgData.categories || []).find((c) => Number(c.id) === Number(payload.category_id));
         if (!cat) throw new Error("未找到目标分类");
 
@@ -2244,7 +2281,7 @@ function mediaVaultApp() {
                 path: item.path,
                 subfolder: item.subfolder,
                 category: cat,
-                config: cfgData.config,
+                config: this.activeMacWorkerConfig || cfgData.config,
                 enable_proxy: payload.enable_proxy,
                 enable_ai: payload.enable_ai,
                 force: false,
@@ -3430,11 +3467,38 @@ function mediaVaultApp() {
           proxy_max_gb: Number(data.storage?.proxy_max_gb || 50),
         },
         paths: { mounts },
+        audio_plugin: {
+          enabled: data.audio_plugin?.enabled !== undefined ? Boolean(data.audio_plugin.enabled) : true,
+          default_scope: data.audio_plugin?.default_scope || "all",
+          multi_channel_enabled: Boolean(data.audio_plugin?.multi_channel_enabled),
+          local_root: data.audio_plugin?.local_root || "",
+          ai_mode: data.audio_plugin?.ai_mode || "global",
+          custom_ai: {
+            provider: data.audio_plugin?.custom_ai?.provider || "gemini",
+            base_url: data.audio_plugin?.custom_ai?.base_url || "https://generativelanguage.googleapis.com/v1beta",
+            api_key: "",
+            model: data.audio_plugin?.custom_ai?.model || "gemini-3.5-flash-lite",
+          },
+          music_model_clip: data.audio_plugin?.music_model_clip || "lyria-3-clip-preview",
+          music_model_full: data.audio_plugin?.music_model_full || "lyria-3.5",
+          freesound_api_key: "",
+          jamendo_client_id: "",
+        },
+        packaging_plugin: {
+          enabled: data.packaging_plugin?.enabled !== undefined ? Boolean(data.packaging_plugin.enabled) : true,
+          auto_cache_cleanup_hours: Number(data.packaging_plugin?.auto_cache_cleanup_hours || 12),
+          max_cache_mb: Number(data.packaging_plugin?.max_cache_mb || 400),
+        },
       };
       this.settingsMeta = {
         gemini_masked: data.ai.gemini.api_key_masked || "",
         gemini_from_env: Boolean(data.ai.gemini.from_env),
         openai_masked: data.ai.openai_compat.api_key_masked || "",
+        audio_custom_key_masked: data.audio_plugin?.custom_ai?.api_key_masked || "",
+        freesound_masked: data.audio_plugin?.freesound_api_key_masked || "",
+        jamendo_masked: data.audio_plugin?.jamendo_client_id_masked || "",
+        audio_vault_rel: data.audio_plugin?.vault_root?.rel_prefix || "data/audio_vault",
+        audio_vault_writable: Boolean(data.audio_plugin?.vault_root?.writable),
       };
       this.defaultAiPrompts = {
         image_vision: data.ai.default_prompts?.image_vision || "",
@@ -3450,6 +3514,35 @@ function mediaVaultApp() {
         });
       }
       this.fetchAvailableModels(false);
+    },
+
+    openAudioVaultTab() {
+      window.open("/audio", "_blank", "noopener");
+    },
+
+    openPackagingTab() {
+      window.open("/packaging", "_blank", "noopener");
+    },
+
+    globalAudioSummaryText() {
+      const mode = this.settingsForm?.ai?.mode || "gemini";
+      if (mode === "gemini") {
+        const model = this.settingsForm?.ai?.gemini?.model || "gemini-3.5-flash-lite";
+        const keyTxt = this.settingsForm?.ai?.gemini?.api_key
+          ? "已填入新 Key"
+          : (this.settingsMeta?.gemini_masked ? `Key 已配置 (${this.settingsMeta.gemini_masked})` : "尚未配置 Key");
+        return `当前复用全局配置：模式 A（Gemini / 先进 AI） · 模型：${model} · ${keyTxt}；Lyria 配乐模型：${this.settingsForm?.audio_plugin?.music_model_clip || "lyria-3-clip-preview"} / ${this.settingsForm?.audio_plugin?.music_model_full || "lyria-3.5"}`;
+      }
+      const model = this.settingsForm?.ai?.openai_compat?.model || "qwen-vl-plus";
+      const keyTxt = this.settingsForm?.ai?.openai_compat?.api_key
+        ? "已填入新 Key"
+        : (this.settingsMeta?.openai_masked ? `Key 已配置 (${this.settingsMeta.openai_masked})` : "尚未配置 Key");
+      return `当前复用全局配置：模式 B（OpenAI 兼容接口） · 模型：${model} · ${keyTxt}（注：Lyria 配乐生成需使用 Gemini Key）`;
+    },
+
+    scrollSettingsToTop() {
+      const formEl = this.$refs.settingsDialog?.querySelector("form");
+      if (formEl) formEl.scrollTo({ top: 0, behavior: "smooth" });
     },
 
     addMountRow() {
@@ -3470,6 +3563,35 @@ function mediaVaultApp() {
       this.fetchAvailableModels(false);
     },
 
+    openAudioVaultTab() {
+      window.open("/audio", "_blank", "noopener");
+    },
+
+    openPackagingTab() {
+      window.open("/packaging", "_blank", "noopener");
+    },
+
+    globalAudioSummaryText() {
+      const mode = this.settingsForm?.ai?.mode || "gemini";
+      if (mode === "gemini") {
+        const model = this.settingsForm?.ai?.gemini?.model || "gemini-3.5-flash-lite";
+        const keyTxt = this.settingsForm?.ai?.gemini?.api_key
+          ? "已填入新 Key"
+          : (this.settingsMeta?.gemini_masked ? `Key 已配置 (${this.settingsMeta.gemini_masked})` : "尚未配置 Key");
+        return `当前复用全局配置：模式 A（Gemini / 先进 AI） · 模型：${model} · ${keyTxt}；Lyria 配乐模型：${this.settingsForm?.audio_plugin?.music_model_clip || "lyria-3-clip-preview"} / ${this.settingsForm?.audio_plugin?.music_model_full || "lyria-3.5"}`;
+      }
+      const model = this.settingsForm?.ai?.openai_compat?.model || "qwen-vl-plus";
+      const keyTxt = this.settingsForm?.ai?.openai_compat?.api_key
+        ? "已填入新 Key"
+        : (this.settingsMeta?.openai_masked ? `Key 已配置 (${this.settingsMeta.openai_masked})` : "尚未配置 Key");
+      return `当前复用全局配置：模式 B（OpenAI 兼容接口） · 模型：${model} · ${keyTxt}（注：Lyria 配乐生成需使用 Gemini Key）`;
+    },
+
+    scrollSettingsToTop() {
+      const formEl = this.$refs.settingsDialog?.querySelector("form");
+      if (formEl) formEl.scrollTo({ top: 0, behavior: "smooth" });
+    },
+
     isAdvancedGemini() {
       const u = String(this.settingsForm.ai?.gemini?.base_url || "").trim().toLowerCase();
       const m = String(this.settingsForm.ai?.gemini?.model || "").trim().toLowerCase();
@@ -3484,6 +3606,35 @@ function mediaVaultApp() {
       this.settingsForm.ai.openai_compat.base_url = baseUrl;
       this.settingsForm.ai.openai_compat.model = model;
       this.fetchAvailableModels(false);
+    },
+
+    openAudioVaultTab() {
+      window.open("/audio", "_blank", "noopener");
+    },
+
+    openPackagingTab() {
+      window.open("/packaging", "_blank", "noopener");
+    },
+
+    globalAudioSummaryText() {
+      const mode = this.settingsForm?.ai?.mode || "gemini";
+      if (mode === "gemini") {
+        const model = this.settingsForm?.ai?.gemini?.model || "gemini-3.5-flash-lite";
+        const keyTxt = this.settingsForm?.ai?.gemini?.api_key
+          ? "已填入新 Key"
+          : (this.settingsMeta?.gemini_masked ? `Key 已配置 (${this.settingsMeta.gemini_masked})` : "尚未配置 Key");
+        return `当前复用全局配置：模式 A（Gemini / 先进 AI） · 模型：${model} · ${keyTxt}；Lyria 配乐模型：${this.settingsForm?.audio_plugin?.music_model_clip || "lyria-3-clip-preview"} / ${this.settingsForm?.audio_plugin?.music_model_full || "lyria-3.5"}`;
+      }
+      const model = this.settingsForm?.ai?.openai_compat?.model || "qwen-vl-plus";
+      const keyTxt = this.settingsForm?.ai?.openai_compat?.api_key
+        ? "已填入新 Key"
+        : (this.settingsMeta?.openai_masked ? `Key 已配置 (${this.settingsMeta.openai_masked})` : "尚未配置 Key");
+      return `当前复用全局配置：模式 B（OpenAI 兼容接口） · 模型：${model} · ${keyTxt}（注：Lyria 配乐生成需使用 Gemini Key）`;
+    },
+
+    scrollSettingsToTop() {
+      const formEl = this.$refs.settingsDialog?.querySelector("form");
+      if (formEl) formEl.scrollTo({ top: 0, behavior: "smooth" });
     },
 
     async fetchAvailableModels(showNotice = true) {
@@ -3913,6 +4064,14 @@ function mediaVaultApp() {
         body: JSON.stringify(this.settingsForm),
       });
       if (resp.ok) {
+        this.audioPluginEnabled = Boolean(this.settingsForm.audio_plugin?.enabled);
+        this.packagingPluginEnabled = Boolean(this.settingsForm.packaging_plugin?.enabled);
+        if (this.activeMacWorkerConfig) {
+          this.activeMacWorkerConfig.scanner = {
+            ...(this.activeMacWorkerConfig.scanner || {}),
+            path_stopwords: [...(this.settingsForm.scanner?.path_stopwords || [])],
+          };
+        }
         await Promise.all([this.loadBootstrap(), this.reloadData(), this.fetchAiStatus()]);
         this.showToast("系统设置已保存");
         this.$refs.settingsDialog.close();

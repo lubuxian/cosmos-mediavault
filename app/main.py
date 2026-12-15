@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,53 @@ from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from asr import detect_asr_engine
+from audio_vault import (
+    AUDIO_EXTENSIONS,
+    analyze_audio_file_with_ai,
+    archive_audio_into_vault,
+    cancel_online_download_task,
+    chat_generate_music,
+    commit_ai_draft_to_vault,
+    decode_audio_row,
+    delete_audio_asset,
+    delete_ai_draft,
+    digest_script_for_music_studio,
+    download_and_archive_online_audio,
+    fetch_openverse_waveform_peaks,
+    generate_music_with_lyria,
+    get_ai_draft_meta_path,
+    get_ai_ephemeral_cache_stats,
+    get_audio_bootstrap_data,
+    get_online_download_task_status,
+    get_online_preview_cache_paths,
+    import_local_audio_files,
+    init_audio_db,
+    load_ai_draft,
+    plan_music_from_script,
+    prune_online_preview_cache,
+    rebuild_audio_embeddings_batch,
+    resolve_audio_host_path,
+    search_audio_assets,
+    search_online_opensource_audio,
+    start_online_download_task,
+    studio_compose_music_turn,
+    sweep_ai_ephemeral_caches,
+    update_audio_asset,
+    validate_online_audio_url,
+)
+from packaging import (
+    ai_auto_score_packaging,
+    ai_spot_visual_sfx,
+    ai_suggest_for_range,
+    build_packaging_fcpxml,
+    clear_packaging_projects,
+    delete_packaging_project,
+    get_packaging_ai_cache_dir,
+    get_packaging_project,
+    list_packaging_projects,
+    save_packaging_project,
+    stage_draft_to_packaging_cache,
+)
 from client_helper import (
     build_fcpxml_for_assets,
     build_mac_helper_install_sh,
@@ -38,6 +86,7 @@ from client_helper import (
 from config import (
     DEFAULT_AI_PROMPTS,
     deep_merge,
+    get_audio_vault_root,
     get_branding_dir,
     get_cache_dirs,
     get_data_dir,
@@ -153,15 +202,42 @@ async def lifespan(_app: FastAPI):
         except asyncio.CancelledError:
             return
 
+    async def _cache_sweep_loop() -> None:
+        try:
+            await asyncio.sleep(20)
+            while True:
+                try:
+                    c_cfg = load_config().get("packaging_plugin") or {}
+                    sweep_res = await run_in_threadpool(
+                        sweep_ai_ephemeral_caches,
+                        False,
+                        int(c_cfg.get("auto_cache_cleanup_hours") or 12),
+                        int(c_cfg.get("max_cache_mb") or 400),
+                    )
+                    if sweep_res.get("removed_files"):
+                        logger.info(
+                            "Auto-swept %s ephemeral AI cache files (freed %s bytes)",
+                            sweep_res.get("removed_files"),
+                            sweep_res.get("freed_bytes"),
+                        )
+                except Exception as exc:
+                    logger.warning("Ephemeral AI cache sweep skipped: %s", exc)
+                await asyncio.sleep(1800)
+        except asyncio.CancelledError:
+            return
+
     sync_task = asyncio.create_task(_missing_sync_loop())
+    sweep_task = asyncio.create_task(_cache_sweep_loop())
     try:
         yield
     finally:
         sync_task.cancel()
-        try:
-            await sync_task
-        except asyncio.CancelledError:
-            pass
+        sweep_task.cancel()
+        for t in (sync_task, sweep_task):
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="虚空光影智能素材检索工具 · MediaVault", lifespan=lifespan)
@@ -331,6 +407,8 @@ class SettingsPayload(BaseModel):
     storage: dict[str, Any] | None = None
     mac_helper: dict[str, Any] | None = None
     site: dict[str, Any] | None = None
+    audio_plugin: dict[str, Any] | None = None
+    packaging_plugin: dict[str, Any] | None = None
 
 
 class RetryAiPayload(BaseModel):
@@ -394,6 +472,40 @@ def serve_index() -> HTMLResponse:
     css_ver = int((STATIC_DIR / "styles.css").stat().st_mtime)
     html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={css_ver}"')
     html = html.replace('src="/static/app.js"', f'src="/static/app.js?v={js_ver}"')
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@app.get("/audio")
+def serve_audio_page() -> HTMLResponse:
+    audio_html = STATIC_DIR / "audio.html"
+    if not audio_html.exists():
+        raise HTTPException(status_code=404, detail="智能音频库前端页面尚未部署")
+    html = audio_html.read_text(encoding="utf-8")
+    css_ver = int((STATIC_DIR / "styles.css").stat().st_mtime)
+    js_path = STATIC_DIR / "audio.js"
+    js_ver = int(js_path.stat().st_mtime) if js_path.exists() else css_ver
+    html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={css_ver}"')
+    html = html.replace('src="/static/audio.js"', f'src="/static/audio.js?v={js_ver}"')
+    return HTMLResponse(
+        content=html,
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+@app.get("/packaging")
+def serve_packaging_page() -> HTMLResponse:
+    pkg_html = STATIC_DIR / "packaging.html"
+    if not pkg_html.exists():
+        raise HTTPException(status_code=404, detail="AI 智能包装工作台页面尚未部署")
+    html = pkg_html.read_text(encoding="utf-8")
+    css_ver = int((STATIC_DIR / "styles.css").stat().st_mtime)
+    js_path = STATIC_DIR / "packaging.js"
+    js_ver = int(js_path.stat().st_mtime) if js_path.exists() else css_ver
+    html = html.replace('href="/static/styles.css"', f'href="/static/styles.css?v={css_ver}"')
+    html = html.replace('src="/static/packaging.js"', f'src="/static/packaging.js?v={js_ver}"')
     return HTMLResponse(
         content=html,
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
@@ -489,6 +601,8 @@ def api_bootstrap() -> dict[str, Any]:
         asr_engine = detect_asr_engine(str(cfg.get("asr", {}).get("engine") or "auto"))
         sem_cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM asset_embeddings").fetchone()
         stats["semantic_indexed_count"] = int(sem_cnt_row["cnt"] or 0) if sem_cnt_row else 0
+        ap = cfg.get("audio_plugin") or {}
+        pp = cfg.get("packaging_plugin") or {}
         return {
             "site": cfg.get("site", {}),
             "version": get_current_version(),
@@ -498,6 +612,14 @@ def api_bootstrap() -> dict[str, Any]:
             "ai_usage": ai_usage,
             "ai_model_notice": ai_notice,
             "model_pricing": get_model_pricing(active_model or ""),
+            "audio_plugin": {
+                "enabled": bool(ap.get("enabled", True)),
+                "default_scope": str(ap.get("default_scope") or "all"),
+                "multi_channel_enabled": bool(ap.get("multi_channel_enabled", False)),
+            },
+            "packaging_plugin": {
+                "enabled": bool(pp.get("enabled", True)),
+            },
             "client": {
                 "mac_helper_url": f"http://{mh.get('host', '127.0.0.1')}:{mh.get('port', 18923)}",
                 "ai_mode": mode,
@@ -1783,6 +1905,35 @@ def api_get_settings() -> dict[str, Any]:
             "mac_helper": cfg.get("mac_helper", {}),
             "asr": cfg.get("asr", {}),
             "scanner": {"path_stopwords": cfg.get("scanner", {}).get("path_stopwords", [])},
+            "audio_plugin": {
+                "enabled": bool((cfg.get("audio_plugin") or {}).get("enabled", True)),
+                "default_scope": str((cfg.get("audio_plugin") or {}).get("default_scope") or "all"),
+                "multi_channel_enabled": bool((cfg.get("audio_plugin") or {}).get("multi_channel_enabled", False)),
+                "local_root": str((cfg.get("audio_plugin") or {}).get("local_root") or ""),
+                "ai_mode": str((cfg.get("audio_plugin") or {}).get("ai_mode") or "global"),
+                "custom_ai": {
+                    "provider": str((((cfg.get("audio_plugin") or {}).get("custom_ai") or {}).get("provider")) or "gemini"),
+                    "base_url": str((((cfg.get("audio_plugin") or {}).get("custom_ai") or {}).get("base_url")) or "https://generativelanguage.googleapis.com/v1beta"),
+                    "model": str((((cfg.get("audio_plugin") or {}).get("custom_ai") or {}).get("model")) or "gemini-3.5-flash-lite"),
+                    "has_api_key": bool((((cfg.get("audio_plugin") or {}).get("custom_ai") or {}).get("api_key"))),
+                    "api_key_masked": _mask_key(str((((cfg.get("audio_plugin") or {}).get("custom_ai") or {}).get("api_key")) or "")),
+                },
+                "music_model_clip": str((cfg.get("audio_plugin") or {}).get("music_model_clip") or "lyria-3-clip-preview"),
+                "music_model_full": str((cfg.get("audio_plugin") or {}).get("music_model_full") or "lyria-3.5"),
+                "has_freesound_key": bool((cfg.get("audio_plugin") or {}).get("freesound_api_key")),
+                "freesound_api_key_masked": _mask_key(str((cfg.get("audio_plugin") or {}).get("freesound_api_key") or "")),
+                "has_jamendo_id": bool((cfg.get("audio_plugin") or {}).get("jamendo_client_id")),
+                "jamendo_client_id_masked": _mask_key(str((cfg.get("audio_plugin") or {}).get("jamendo_client_id") or "")),
+                "vault_root": {
+                    "writable": bool(get_audio_vault_root(cfg).get("writable")),
+                    "rel_prefix": str(get_audio_vault_root(cfg).get("path") or ""),
+                },
+            },
+            "packaging_plugin": {
+                "enabled": bool((cfg.get("packaging_plugin") or {}).get("enabled", True)),
+                "auto_cache_cleanup_hours": int((cfg.get("packaging_plugin") or {}).get("auto_cache_cleanup_hours") or 12),
+                "max_cache_mb": int((cfg.get("packaging_plugin") or {}).get("max_cache_mb") or 400),
+            },
             "ai": {
                 "mode": ai.get("mode", "gemini"),
                 "auto_fallback_model": bool(ai.get("auto_fallback_model", True)),
@@ -1834,6 +1985,17 @@ def api_update_settings(payload: SettingsPayload) -> dict[str, Any]:
             new_patch["scanner"] = payload.scanner
         if payload.mac_helper is not None:
             new_patch["mac_helper"] = payload.mac_helper
+        if payload.audio_plugin is not None:
+            ap_patch = json.loads(json.dumps(payload.audio_plugin))
+            for kfield in ("freesound_api_key", "jamendo_client_id"):
+                if not str(ap_patch.get(kfield) or "").strip():
+                    ap_patch.pop(kfield, None)
+            if isinstance(ap_patch.get("custom_ai"), dict):
+                if not str(ap_patch["custom_ai"].get("api_key") or "").strip():
+                    ap_patch["custom_ai"].pop("api_key", None)
+            new_patch["audio_plugin"] = ap_patch
+        if payload.packaging_plugin is not None:
+            new_patch["packaging_plugin"] = payload.packaging_plugin
         if payload.ai is not None:
             ai_patch = json.loads(json.dumps(payload.ai))
             for section in ("gemini", "openai_compat"):
@@ -3037,6 +3199,23 @@ async def api_worker_ingest_asset(
             pre_existing = conn.execute("SELECT id FROM media_assets WHERE asset_uid = ?", (uid,)).fetchone()
             is_new_asset = pre_existing is None
 
+            mount_id_val = str(meta.get("mount_id") or "")
+            source_path_val = str(meta.get("source_path") or "")
+            rel_path_val = str(meta.get("relative_path") or "")
+            subfolder_val = str(meta.get("subfolder") or "")
+            if mount_id_val == "__uploads__":
+                dir_level1_val = str(meta.get("dir_level1") or "") or str(cat.get("name") or "")
+                dir_level2_val = str(meta.get("dir_level2") or "") or "默认目录"
+                semantic_path_val = str(meta.get("semantic_path") or "") or dir_level1_val
+            else:
+                dir_level1_val, dir_level2_val, semantic_path_val = extract_semantic_path(
+                    rel_path_val,
+                    source_path_val,
+                    subfolder_val,
+                    str(cat.get("name") or "默认分类"),
+                    cfg=runtime_cfg,
+                )
+
             conn.execute(
                 """
                 INSERT INTO media_assets (
@@ -3092,13 +3271,13 @@ async def api_worker_ingest_asset(
                 (
                     uid,
                     cat_id,
-                    str(meta.get("mount_id") or ""),
-                    str(meta.get("source_path") or ""),
-                    str(meta.get("relative_path") or ""),
-                    str(meta.get("subfolder") or ""),
-                    str(meta.get("dir_level1") or ""),
-                    str(meta.get("dir_level2") or ""),
-                    str(meta.get("semantic_path") or ""),
+                    mount_id_val,
+                    source_path_val,
+                    rel_path_val,
+                    subfolder_val,
+                    dir_level1_val,
+                    dir_level2_val,
+                    semantic_path_val,
                     str(meta.get("filename") or ""),
                     str(meta.get("ext") or ""),
                     str(meta.get("media_type") or "video"),
@@ -3556,6 +3735,834 @@ async def api_system_shutdown(request: Request) -> dict[str, Any]:
 
     asyncio.create_task(_exit_soon())
     return {"ok": True, "message": "本地服务正在安全关闭"}
+
+
+# ======================================================================
+# Smart Audio Vault Plugin Routes (/api/audio/*)
+# ======================================================================
+
+
+def _open_audio_db() -> tuple[Any, Any, dict[str, Any]]:
+    main_conn, cfg = _open_db()
+    audio_conn = init_audio_db(cfg)
+    return main_conn, audio_conn, cfg
+
+
+@app.get("/api/audio/bootstrap")
+def api_audio_bootstrap(scope_mode: str = Query(default="all")) -> dict[str, Any]:
+    main_conn, audio_conn, cfg = _open_audio_db()
+    try:
+        return get_audio_bootstrap_data(audio_conn, cfg, scope_mode=scope_mode)
+    finally:
+        audio_conn.close()
+        main_conn.close()
+
+
+@app.get("/api/audio/assets")
+def api_audio_list_assets(
+    q: str = Query(default=""),
+    audio_kind: str = Query(default=""),
+    category: str = Query(default=""),
+    source_origin: str = Query(default=""),
+    scope_mode: str = Query(default="all"),
+    bpm_feel: str = Query(default=""),
+    instrumental_only: bool = Query(default=False),
+    favorite_only: bool = Query(default=False),
+    min_duration: float | None = Query(default=None),
+    max_duration: float | None = Query(default=None),
+    semantic: bool = Query(default=True),
+    sort: str = Query(default="newest"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=36, ge=1, le=200),
+) -> dict[str, Any]:
+    main_conn, audio_conn, cfg = _open_audio_db()
+    try:
+        return search_audio_assets(
+            audio_conn,
+            cfg,
+            q=q,
+            audio_kind=audio_kind,
+            category=category,
+            source_origin=source_origin,
+            scope_mode=scope_mode,
+            bpm_feel=bpm_feel,
+            instrumental_only=instrumental_only,
+            favorite_only=favorite_only,
+            min_duration=min_duration,
+            max_duration=max_duration,
+            semantic=semantic,
+            sort=sort,
+            page=page,
+            page_size=page_size,
+        )
+    finally:
+        audio_conn.close()
+        main_conn.close()
+
+
+@app.get("/api/audio/assets/{audio_id}")
+def api_audio_get_asset(audio_id: int) -> dict[str, Any]:
+    main_conn, audio_conn, cfg = _open_audio_db()
+    try:
+        row = audio_conn.execute("SELECT * FROM audio_assets WHERE id = ?", (audio_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="音频素材不存在")
+        return {"item": decode_audio_row(row, cfg)}
+    finally:
+        audio_conn.close()
+        main_conn.close()
+
+
+@app.patch("/api/audio/assets/{audio_id}")
+def api_audio_patch_asset(audio_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    main_conn, audio_conn, cfg = _open_audio_db()
+    try:
+        item = update_audio_asset(audio_conn, cfg, audio_id, payload or {})
+        return {"ok": True, "item": item}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    finally:
+        audio_conn.close()
+        main_conn.close()
+
+
+@app.delete("/api/audio/assets/{audio_id}")
+def api_audio_delete_asset(audio_id: int) -> dict[str, Any]:
+    main_conn, audio_conn, cfg = _open_audio_db()
+    try:
+        res = delete_audio_asset(audio_conn, cfg, audio_id)
+        return {"ok": True, **res}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    finally:
+        audio_conn.close()
+        main_conn.close()
+
+
+@app.get("/api/audio/stream/{audio_id}")
+def api_audio_stream(request: Request, audio_id: int) -> Response:
+    main_conn, audio_conn, cfg = _open_audio_db()
+    try:
+        row = audio_conn.execute("SELECT * FROM audio_assets WHERE id = ?", (audio_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="音频素材不存在")
+        target = resolve_audio_host_path(cfg, dict(row))
+        if not target or not target.exists():
+            raise HTTPException(status_code=404, detail="音频总库磁盘未挂载或文件缺失")
+        return _stream_file_range(request, target)
+    finally:
+        audio_conn.close()
+        main_conn.close()
+
+
+@app.post("/api/audio/import-upload")
+async def api_audio_import_upload(
+    files: list[UploadFile] = File(...),
+    default_scope: str = Form(default=""),
+) -> dict[str, Any]:
+    if not files:
+        raise HTTPException(status_code=400, detail="请至少选择一个音频文件")
+
+    def _run_upload(saved: list[tuple[Path, str]]) -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            root_info = get_audio_vault_root(cfg)
+            scope = default_scope or str(root_info.get("default_scope") or "all")
+            imported: list[dict[str, Any]] = []
+            errors: list[dict[str, str]] = []
+            for fp, orig_name in saved:
+                try:
+                    meta = analyze_audio_file_with_ai(
+                        fp,
+                        cfg,
+                        main_conn,
+                        hint_title=Path(orig_name).stem,
+                        default_scope=scope,
+                    )
+                    item = archive_audio_into_vault(
+                        audio_conn,
+                        cfg,
+                        fp,
+                        meta,
+                        transfer_mode="move",
+                        original_filename=orig_name,
+                        source_origin="local",
+                    )
+                    imported.append(item)
+                except Exception as exc:
+                    errors.append({"filename": orig_name, "error": str(exc)})
+            return {"ok": True, "imported": imported, "errors": errors}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as td:
+        saved_files: list[tuple[Path, str]] = []
+        for idx, up in enumerate(files[:30]):
+            orig = str(up.filename or f"audio_{idx}.mp3")
+            ext = Path(orig).suffix.lower()
+            if ext not in AUDIO_EXTENSIONS:
+                continue
+            dst = Path(td) / f"up_{idx}{ext}"
+            dst.write_bytes(await up.read())
+            saved_files.append((dst, orig))
+        if not saved_files:
+            raise HTTPException(status_code=400, detail="未检测到支持的音频格式（支持 mp3/wav/flac/m4a/ogg/aac/caf）")
+        return await run_in_threadpool(_run_upload, saved_files)
+
+
+@app.post("/api/audio/import-paths")
+async def api_audio_import_paths(payload: dict[str, Any]) -> dict[str, Any]:
+    raw_paths = [str(x).strip() for x in (payload.get("paths") or []) if str(x).strip()]
+    if not raw_paths:
+        raise HTTPException(status_code=400, detail="请提供至少一个音频路径")
+
+    def _run_paths() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            expanded: list[str] = []
+            for rp in raw_paths:
+                host_p = translate_incoming_path_for_host(rp, cfg)
+                p = Path(host_p)
+                if p.is_dir():
+                    for f in sorted(p.rglob("*")):
+                        if f.is_file() and not f.name.startswith((".", "._")) and f.suffix.lower() in AUDIO_EXTENSIONS:
+                            expanded.append(str(f))
+                            if len(expanded) >= 60:
+                                break
+                else:
+                    expanded.append(str(p))
+            res = import_local_audio_files(
+                audio_conn,
+                cfg,
+                expanded[:60],
+                main_conn=main_conn,
+                default_scope=str(payload.get("default_scope") or ""),
+            )
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    return await run_in_threadpool(_run_paths)
+
+
+@app.get("/api/audio/online/search")
+async def api_audio_online_search(
+    q: str = Query(..., min_length=1),
+    audio_kind: str = Query(default=""),
+) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            return search_online_opensource_audio(audio_conn, cfg, q, audio_kind=audio_kind, main_conn=main_conn)
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    return await run_in_threadpool(_run)
+
+
+@app.get("/api/audio/online/preview")
+async def api_audio_online_preview(request: Request, url: str = Query(..., min_length=8)) -> Response:
+    try:
+        safe_url = validate_online_audio_url(url)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    bin_path, meta_path = get_online_preview_cache_paths(safe_url)
+    if bin_path.exists() and bin_path.stat().st_size > 0:
+        cached_ctype = "audio/mpeg"
+        if meta_path.exists():
+            try:
+                cached_ctype = str(json.loads(meta_path.read_text(encoding="utf-8")).get("content_type") or "audio/mpeg")
+            except Exception:
+                pass
+        return _stream_file_range(request, bin_path, media_type=cached_ctype)
+
+    import httpx as _httpx
+
+    fwd_headers = {"User-Agent": "KoshowMediaVault/2.0"}
+    range_hdr = request.headers.get("range")
+    if range_hdr:
+        fwd_headers["Range"] = range_hdr
+
+    client = _httpx.AsyncClient(
+        timeout=_httpx.Timeout(connect=10.0, read=25.0, write=10.0, pool=10.0),
+        follow_redirects=True,
+    )
+    try:
+        req = client.build_request("GET", safe_url, headers=fwd_headers)
+        upstream = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"连接开源试听源超时或失败: {exc}")
+
+    if upstream.status_code >= 400:
+        status_code = upstream.status_code
+        await upstream.aclose()
+        await client.aclose()
+        raise HTTPException(status_code=502, detail=f"开源试听源返回 HTTP {status_code}")
+
+    ctype = str(upstream.headers.get("content-type") or "audio/mpeg").split(";")[0].strip()
+    resp_headers: dict[str, str] = {"Cache-Control": "public, max-age=300"}
+    for hkey in ("content-length", "content-range", "accept-ranges"):
+        val = upstream.headers.get(hkey)
+        if val:
+            resp_headers[hkey.title()] = val
+    if "Accept-Ranges" not in resp_headers:
+        resp_headers["Accept-Ranges"] = "bytes"
+
+    max_cache_bytes = 18 * 1024 * 1024
+    expected_len = int(upstream.headers.get("content-length") or 0)
+    content_range = str(upstream.headers.get("content-range") or "")
+    covers_full = upstream.status_code == 200
+    if upstream.status_code == 206 and content_range.startswith("bytes 0-"):
+        m_cr = re.match(r"bytes\s+0-(\d+)/(\d+)", content_range)
+        if m_cr and int(m_cr.group(1)) + 1 == int(m_cr.group(2)):
+            covers_full = True
+    should_cache = covers_full and (expected_len == 0 or expected_len <= max_cache_bytes)
+
+    async def stream_gen():
+        tmp_cache = bin_path.with_suffix(f".{uuid.uuid4().hex[:6]}.part") if should_cache else None
+        fh = None
+        written = 0
+        completed = False
+        try:
+            if tmp_cache is not None:
+                tmp_cache.parent.mkdir(parents=True, exist_ok=True)
+                fh = tmp_cache.open("wb")
+            async for chunk in upstream.aiter_bytes(chunk_size=32768):
+                if not chunk:
+                    continue
+                if fh is not None:
+                    if written + len(chunk) <= max_cache_bytes:
+                        fh.write(chunk)
+                        written += len(chunk)
+                    else:
+                        fh.close()
+                        fh = None
+                        tmp_cache.unlink(missing_ok=True)
+                        tmp_cache = None
+                yield chunk
+            completed = True
+        finally:
+            if fh is not None:
+                fh.close()
+            if completed and tmp_cache is not None and tmp_cache.exists() and written > 0:
+                if expected_len == 0 or written == expected_len:
+                    try:
+                        os.replace(str(tmp_cache), str(bin_path))
+                        meta_path.write_text(json.dumps({"content_type": ctype}), encoding="utf-8")
+                        prune_online_preview_cache(25)
+                    except OSError:
+                        tmp_cache.unlink(missing_ok=True)
+                else:
+                    tmp_cache.unlink(missing_ok=True)
+            elif tmp_cache is not None and tmp_cache.exists():
+                tmp_cache.unlink(missing_ok=True)
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(
+        stream_gen(),
+        status_code=upstream.status_code,
+        media_type=ctype,
+        headers=resp_headers,
+    )
+
+
+@app.get("/api/audio/online/waveform")
+async def api_audio_online_waveform(url: str = Query(..., min_length=8)) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        peaks = fetch_openverse_waveform_peaks(url, bins=96)
+        return {"ok": True, "peaks": peaks}
+
+    try:
+        return await run_in_threadpool(_run)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/audio/online/download/start")
+async def api_audio_online_download_start(payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        _, cfg = _open_db()
+        res = start_online_download_task(cfg, payload or {})
+        return {"ok": True, **res}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/audio/online/download/status/{task_id}")
+def api_audio_online_download_status(task_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, **get_online_download_task_status(task_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/audio/online/download/cancel/{task_id}")
+def api_audio_online_download_cancel(task_id: str) -> dict[str, Any]:
+    try:
+        return {"ok": True, **cancel_online_download_task(task_id)}
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/audio/online/download")
+async def api_audio_online_download(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            res = download_and_archive_online_audio(audio_conn, cfg, payload or {}, main_conn=main_conn)
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/audio/ai/digest-script")
+async def api_audio_ai_digest_script(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, cfg = _open_db()
+        try:
+            res = digest_script_for_music_studio(
+                str(payload.get("script_text") or ""),
+                cfg,
+                main_conn=main_conn,
+            )
+            return {"ok": True, **res}
+        finally:
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/audio/ai/studio-compose")
+async def api_audio_ai_studio_compose(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, cfg = _open_db()
+        try:
+            res = studio_compose_music_turn(
+                cfg,
+                message=str(payload.get("message") or ""),
+                history=payload.get("history") if isinstance(payload.get("history"), list) else [],
+                script_text=str(payload.get("script_text") or ""),
+                global_tone=str(payload.get("global_tone") or ""),
+                duration_mode=str(payload.get("duration_mode") or "clip_30s"),
+                instrumental=bool(payload.get("instrumental", True)),
+                main_conn=main_conn,
+            )
+            return {"ok": True, **res}
+        finally:
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/audio/ai/draft/{draft_id}/stream")
+def api_audio_ai_draft_stream(request: Request, draft_id: str) -> Response:
+    try:
+        _, cfg = _open_db()
+        _, audio_path = load_ai_draft(draft_id, cfg=cfg)
+        return _stream_file_range(request, audio_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/audio/ai/draft/{draft_id}/download")
+def api_audio_ai_draft_download(draft_id: str) -> Response:
+    try:
+        _, cfg = _open_db()
+        meta, audio_path = load_ai_draft(draft_id, cfg=cfg)
+        dl_name = f"{meta.get('title_cn') or 'AI配乐'}{audio_path.suffix}"
+        encoded_name = quote(dl_name)
+        return FileResponse(
+            path=str(audio_path),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": f"attachment; filename=\"ai_music{audio_path.suffix}\"; filename*=UTF-8''{encoded_name}",
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/audio/ai/draft/{draft_id}/commit")
+async def api_audio_ai_draft_commit(draft_id: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            res = commit_ai_draft_to_vault(audio_conn, cfg, draft_id, overrides=payload or {})
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.delete("/api/audio/ai/draft/{draft_id}")
+def api_audio_ai_draft_delete(draft_id: str) -> dict[str, Any]:
+    try:
+        res = delete_ai_draft(draft_id)
+        return {"ok": True, **res}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/audio/ai/plan-script")
+async def api_audio_ai_plan_script(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, _audio_conn, cfg = _open_audio_db()
+        try:
+            _audio_conn.close()
+            plan = plan_music_from_script(
+                str(payload.get("script_text") or ""),
+                cfg,
+                main_conn=main_conn,
+                channel_style=str(payload.get("channel_style") or ""),
+            )
+            return {"ok": True, **plan}
+        finally:
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/audio/ai/generate")
+async def api_audio_ai_generate(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            res = generate_music_with_lyria(
+                audio_conn,
+                cfg,
+                prompt=str(payload.get("prompt") or ""),
+                title_cn=str(payload.get("title_cn") or ""),
+                category=str(payload.get("category") or "国风雅韵"),
+                mood=str(payload.get("mood") or ""),
+                bpm_feel=str(payload.get("bpm_feel") or "中速"),
+                duration_mode=str(payload.get("duration_mode") or "clip_30s"),
+                instrumental=bool(payload.get("instrumental", True)),
+                scope=str(payload.get("scope") or ""),
+                main_conn=main_conn,
+            )
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/audio/ai/chat")
+async def api_audio_ai_chat(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            res = chat_generate_music(
+                audio_conn,
+                cfg,
+                message=str(payload.get("message") or ""),
+                history=payload.get("history") if isinstance(payload.get("history"), list) else [],
+                duration_mode=str(payload.get("duration_mode") or "clip_30s"),
+                instrumental=bool(payload.get("instrumental", True)),
+                script_context=str(payload.get("script_context") or ""),
+                scope_mode=str(payload.get("scope_mode") or "all"),
+                main_conn=main_conn,
+            )
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/audio/semantic/rebuild")
+async def api_audio_semantic_rebuild(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    force = bool((payload or {}).get("force", False))
+
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            return rebuild_audio_embeddings_batch(audio_conn, cfg, force=force)
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    return await run_in_threadpool(_run)
+
+
+# ======================================================================
+# Ephemeral AI Audio & Packaging Cache Routes + /api/packaging/*
+# ======================================================================
+
+
+@app.get("/api/audio/cache/stats")
+def api_audio_cache_stats() -> dict[str, Any]:
+    conn, cfg = _open_db()
+    try:
+        return {"ok": True, **get_ai_ephemeral_cache_stats(cfg)}
+    finally:
+        conn.close()
+
+
+@app.post("/api/audio/cache/clear")
+def api_audio_cache_clear(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    conn, cfg = _open_db()
+    try:
+        force_all = bool((payload or {}).get("force_all", True))
+        res = sweep_ai_ephemeral_caches(force_all=force_all, cfg=cfg)
+        return {"ok": True, **res}
+    finally:
+        conn.close()
+
+
+@app.post("/api/packaging/ai/quick-generate")
+async def api_packaging_ai_quick_generate(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, cfg = _open_db()
+        try:
+            res = studio_compose_music_turn(
+                cfg,
+                message=str((payload or {}).get("prompt") or ""),
+                script_text=str((payload or {}).get("script_text") or ""),
+                global_tone=str((payload or {}).get("global_tone") or ""),
+                duration_mode=str((payload or {}).get("duration_mode") or "clip_30s"),
+                instrumental=bool((payload or {}).get("instrumental", True)),
+                main_conn=main_conn,
+            )
+            return {"ok": True, **res}
+        finally:
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/packaging/ai/draft/{draft_id}/stage-cache")
+def api_packaging_stage_draft_cache(draft_id: str) -> dict[str, Any]:
+    conn, cfg = _open_db()
+    try:
+        item = stage_draft_to_packaging_cache(cfg, draft_id)
+        return {"ok": True, "item": item}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    finally:
+        conn.close()
+
+
+@app.get("/api/packaging/cache-audio/{filename}")
+def api_packaging_stream_cache_audio(filename: str) -> FileResponse:
+    clean = str(filename or "").strip()
+    if not re.fullmatch(r"[a-zA-Z0-9_.-]+\.(mp3|wav|m4a|ogg|flac)", clean):
+        raise HTTPException(status_code=400, detail="无效的包装缓存音频文件名")
+    conn, cfg = _open_db()
+    try:
+        fp = (get_packaging_ai_cache_dir(cfg) / clean).resolve()
+        root_dir = get_packaging_ai_cache_dir(cfg).resolve()
+        if not str(fp).startswith(str(root_dir) + os.sep) or not fp.is_file():
+            raise HTTPException(status_code=404, detail="缓存音频不存在或已超 30 天过期清理")
+        ctype, _ = mimetypes.guess_type(str(fp))
+        return FileResponse(path=str(fp), media_type=ctype or "audio/mpeg", headers={"Accept-Ranges": "bytes"})
+    finally:
+        conn.close()
+
+
+@app.post("/api/packaging/ai/auto-score")
+async def api_packaging_ai_auto_score(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            res = ai_auto_score_packaging(audio_conn, cfg, payload or {}, main_conn=main_conn)
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/packaging/ai/visual-sfx")
+async def api_packaging_ai_visual_sfx(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            res = ai_spot_visual_sfx(audio_conn, cfg, payload or {}, main_conn=main_conn)
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/packaging/ai/range-suggest")
+async def api_packaging_ai_range_suggest(payload: dict[str, Any]) -> dict[str, Any]:
+    def _run() -> dict[str, Any]:
+        main_conn, audio_conn, cfg = _open_audio_db()
+        try:
+            res = ai_suggest_for_range(audio_conn, cfg, payload or {}, main_conn=main_conn)
+            return {"ok": True, **res}
+        finally:
+            audio_conn.close()
+            main_conn.close()
+
+    try:
+        return await run_in_threadpool(_run)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/packaging/export-fcpxml")
+def api_packaging_export_fcpxml(payload: dict[str, Any]) -> dict[str, Any]:
+    _, cfg = _open_db()
+    try:
+        res = build_packaging_fcpxml(cfg, payload or {})
+        return {"ok": True, **res}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/packaging/download-fcpxml")
+def api_packaging_download_fcpxml(payload: dict[str, Any]) -> Response:
+    _, cfg = _open_db()
+    try:
+        res = build_packaging_fcpxml(cfg, payload or {})
+        encoded_name = quote(res["filename"])
+        return Response(
+            content=res["fcpxml"].encode("utf-8"),
+            media_type="application/xml",
+            headers={
+                "Content-Disposition": f"attachment; filename=\"packaging.fcpxml\"; filename*=UTF-8''{encoded_name}",
+            },
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/packaging/projects")
+def api_packaging_list_projects() -> dict[str, Any]:
+    _, cfg = _open_db()
+    return {"ok": True, **list_packaging_projects(cfg)}
+
+
+@app.get("/api/packaging/projects/{project_id}")
+def api_packaging_get_project(project_id: str) -> dict[str, Any]:
+    _, cfg = _open_db()
+    try:
+        return {"ok": True, "project": get_packaging_project(cfg, project_id)}
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.put("/api/packaging/projects/{project_id}")
+def api_packaging_save_project(project_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+    _, cfg = _open_db()
+    try:
+        meta = save_packaging_project(cfg, project_id, payload or {})
+        return {"ok": True, "project": meta}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/packaging/projects/{project_id}")
+def api_packaging_delete_project(project_id: str) -> dict[str, Any]:
+    _, cfg = _open_db()
+    try:
+        return {"ok": True, **delete_packaging_project(cfg, project_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/packaging/projects/clear")
+def api_packaging_clear_projects() -> dict[str, Any]:
+    _, cfg = _open_db()
+    return {"ok": True, **clear_packaging_projects(cfg)}
 
 
 if __name__ == "__main__":
