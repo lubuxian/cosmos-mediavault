@@ -36,6 +36,17 @@ _BARE_FILE_RE = re.compile(r"^[A-Za-z0-9_.\-]{1,40}\.(mp4|mov|mxf|mkv|jpg|jpeg|p
 _BARE_CODE_RE = re.compile(r"^(?:[A-Za-z]{1,6}[_-]?\d{2,8}|[0-9]{4,10})$")
 
 
+def _retry_on_locked(fn: Callable[[], Any], attempts: int = 6, delay: float = 2.0) -> Any:
+    """Retry transient SQLite lock contention when concurrent settings/ingest transactions commit."""
+    for i in range(attempts):
+        try:
+            return fn()
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower() or i == attempts - 1:
+                raise
+            time.sleep(delay)
+
+
 def get_embedding_config(cfg: dict[str, Any]) -> dict[str, Any]:
     """Resolve active embedding provider, model, endpoint, API key, and vector dimension."""
     ai_cfg = cfg.get("ai", {})
@@ -473,13 +484,17 @@ def rebuild_embeddings(
         raise RuntimeError("未配置 AI API Key，无法构建语义检索索引")
 
     # Purge embeddings of rejected/missing assets first
-    conn.execute(
-        """
-        DELETE FROM asset_embeddings
-        WHERE asset_id IN (SELECT id FROM media_assets WHERE is_missing = 1 OR status = 'rejected')
-        """
-    )
-    conn.commit()
+    def _purge_stale() -> None:
+        conn.rollback()
+        conn.execute(
+            """
+            DELETE FROM asset_embeddings
+            WHERE asset_id IN (SELECT id FROM media_assets WHERE is_missing = 1 OR status = 'rejected')
+            """
+        )
+        conn.commit()
+
+    _retry_on_locked(_purge_stale)
 
     where = ["a.is_missing = 0", "a.status != 'rejected'"]
     params: list[Any] = []
@@ -546,20 +561,38 @@ def rebuild_embeddings(
         try:
             vecs, tok_cnt, used_model = embed_texts(cfg, texts, task_type="RETRIEVAL_DOCUMENT", timeout=35.0)
             now = utc_now_iso()
-            for (aid, fname, _txt, chash), vec in zip(batch, vecs):
-                conn.execute(
-                    """
-                    INSERT INTO asset_embeddings (asset_id, model, dim, content_hash, vector, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(asset_id) DO UPDATE SET
-                        model = excluded.model,
-                        dim = excluded.dim,
-                        content_hash = excluded.content_hash,
-                        vector = excluded.vector,
-                        updated_at = excluded.updated_at
-                    """,
-                    (aid, used_model, len(vec), chash, pack_vector(vec), now),
+
+            def _write_batch() -> None:
+                conn.rollback()
+                for (aid, _fname, _txt, chash), vec in zip(batch, vecs):
+                    conn.execute(
+                        """
+                        INSERT INTO asset_embeddings (asset_id, model, dim, content_hash, vector, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(asset_id) DO UPDATE SET
+                            model = excluded.model,
+                            dim = excluded.dim,
+                            content_hash = excluded.content_hash,
+                            vector = excluded.vector,
+                            updated_at = excluded.updated_at
+                        """,
+                        (aid, used_model, len(vec), chash, pack_vector(vec), now),
+                    )
+                record_ai_usage(
+                    conn,
+                    purpose="embedding",
+                    provider=ecfg["provider"],
+                    model=used_model,
+                    prompt_tokens=tok_cnt,
+                    output_tokens=0,
+                    total_tokens=tok_cnt,
+                    estimated_cost_usd=estimate_cost_usd(used_model, tok_cnt, 0),
+                    status="ok",
                 )
+                conn.commit()
+
+            _retry_on_locked(_write_batch)
+            for _aid, fname, _txt, _chash in batch:
                 processed += 1
                 if progress_cb:
                     progress_cb(
@@ -571,29 +604,25 @@ def rebuild_embeddings(
                             "stage_label": f"已写入向量 ({used_model})",
                         }
                     )
-            record_ai_usage(
-                conn,
-                purpose="embedding",
-                provider=ecfg["provider"],
-                model=used_model,
-                prompt_tokens=tok_cnt,
-                output_tokens=0,
-                total_tokens=tok_cnt,
-                estimated_cost_usd=estimate_cost_usd(used_model, tok_cnt, 0),
-                status="ok",
-            )
-            conn.commit()
         except Exception as exc:
             err_clean = redact_secrets(str(exc))[:240]
-            record_ai_usage(
-                conn,
-                purpose="embedding",
-                provider=ecfg["provider"],
-                model=ecfg["model"],
-                status="error",
-                error_message=err_clean,
-            )
-            conn.commit()
+
+            def _record_err() -> None:
+                conn.rollback()
+                record_ai_usage(
+                    conn,
+                    purpose="embedding",
+                    provider=ecfg["provider"],
+                    model=ecfg["model"],
+                    status="error",
+                    error_message=err_clean,
+                )
+                conn.commit()
+
+            try:
+                _retry_on_locked(_record_err)
+            except Exception:
+                pass
             for _aid, fname, _txt, _chash in batch:
                 errors += 1
                 if progress_cb:

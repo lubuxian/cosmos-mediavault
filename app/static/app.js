@@ -158,6 +158,8 @@ function mediaVaultApp() {
     jobRollbackOnCancel: false,
     jobAbortController: null,
     activeMacWorkerConfig: null,
+    settingsTab: "general",
+    settingsSaving: false,
     jobCancelDialogState: { title: "", createdCount: 0, pendingCount: 0, queuedJobsCount: 0, canRollback: false, busy: false },
     activeJobSource: "server",
     jobHistory: [],
@@ -3394,7 +3396,28 @@ function mediaVaultApp() {
     // ==================================================================
     // System Settings, Live Model Listing & Cache Management
     // ==================================================================
+    setSettingsTab(tab) {
+      const valid = ["general", "ai", "prompts", "asr", "paths", "storage", "plugins"];
+      const t = valid.includes(tab) ? tab : "general";
+      this.settingsTab = t;
+      try {
+        localStorage.setItem("qs_settings_tab", t);
+      } catch (_) {}
+    },
+
     async openSettingsModal(scrollSection = null) {
+      const validTabs = ["general", "ai", "prompts", "asr", "paths", "storage", "plugins"];
+      if (scrollSection === "branding") {
+        this.settingsTab = "general";
+      } else {
+        try {
+          const saved = localStorage.getItem("qs_settings_tab");
+          if (saved && validTabs.includes(saved)) this.settingsTab = saved;
+          else this.settingsTab = "general";
+        } catch (_) {
+          this.settingsTab = "general";
+        }
+      }
       this.aiTestMsg = "";
       this.aiTestLoading = false;
       this.modelFetchMsg = "";
@@ -3696,7 +3719,7 @@ function mediaVaultApp() {
       } else {
         this.settingsForm.ai.openai_compat.model = modelId;
       }
-      this.showToast(`已选中 ${modelId}，点击「保存系统设置」生效`);
+      this.showToast(`已选中 ${modelId}，点击「应用」生效`);
     },
 
     resetActivePromptToDefault() {
@@ -3706,7 +3729,7 @@ function mediaVaultApp() {
         this.settingsForm.ai.prompts = { image_vision: "", video_vision: "", chat_assistant: "", include_voice_in_vision: false };
       }
       this.settingsForm.ai.prompts[key] = defVal;
-      this.showToast("已恢复该项默认提示词，点击底部「保存系统设置」生效");
+      this.showToast("已恢复该项默认提示词，点击底部「应用」生效");
     },
 
     async fetchCacheStats() {
@@ -4043,40 +4066,51 @@ function mediaVaultApp() {
       }
     },
 
-    async saveSettings() {
-      this.settingsForm.asr.positive_keywords = this.asrWordsForm.positiveStr
-        .split(/[,，、]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      this.settingsForm.asr.negative_keywords = this.asrWordsForm.negativeStr
-        .split(/[,，、]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      this.settingsForm.scanner = {
-        path_stopwords: this.scannerStopwordsStr
+    async saveSettings(closeAfter = true) {
+      if (this.settingsSaving) return;
+      this.settingsSaving = true;
+      try {
+        this.settingsForm.asr.positive_keywords = this.asrWordsForm.positiveStr
           .split(/[,，、]+/)
           .map((s) => s.trim())
-          .filter(Boolean),
-      };
-      const resp = await fetch("/api/settings", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(this.settingsForm),
-      });
-      if (resp.ok) {
-        this.audioPluginEnabled = Boolean(this.settingsForm.audio_plugin?.enabled);
-        this.packagingPluginEnabled = Boolean(this.settingsForm.packaging_plugin?.enabled);
-        if (this.activeMacWorkerConfig) {
-          this.activeMacWorkerConfig.scanner = {
-            ...(this.activeMacWorkerConfig.scanner || {}),
-            path_stopwords: [...(this.settingsForm.scanner?.path_stopwords || [])],
-          };
+          .filter(Boolean);
+        this.settingsForm.asr.negative_keywords = this.asrWordsForm.negativeStr
+          .split(/[,，、]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        this.settingsForm.scanner = {
+          path_stopwords: this.scannerStopwordsStr
+            .split(/[,，、]+/)
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
+        const resp = await fetch("/api/settings", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(this.settingsForm),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (resp.ok) {
+          this.audioPluginEnabled = Boolean(this.settingsForm.audio_plugin?.enabled);
+          this.packagingPluginEnabled = Boolean(this.settingsForm.packaging_plugin?.enabled);
+          if (this.activeMacWorkerConfig) {
+            this.activeMacWorkerConfig.scanner = {
+              ...(this.activeMacWorkerConfig.scanner || {}),
+              path_stopwords: [...(this.settingsForm.scanner?.path_stopwords || [])],
+            };
+          }
+          this.showToast(closeAfter ? "设置已保存" : "设置已应用");
+          if (closeAfter) {
+            this.$refs.settingsDialog.close();
+          }
+          Promise.all([this.loadBootstrap(), this.reloadData({ silent: true }), this.fetchAiStatus()]).catch(() => {});
+        } else {
+          this.showToast("设置保存失败或超时，请重试", "error");
         }
-        await Promise.all([this.loadBootstrap(), this.reloadData(), this.fetchAiStatus()]);
-        this.showToast("系统设置已保存");
-        this.$refs.settingsDialog.close();
-      } else {
-        this.showToast("设置保存失败", "error");
+      } catch (_) {
+        this.showToast("设置保存失败或超时，请重试", "error");
+      } finally {
+        this.settingsSaving = false;
       }
     },
 
@@ -4085,18 +4119,20 @@ function mediaVaultApp() {
       this.aiTestMsg = "正在测试连通性...";
       this.aiTestMsgOk = true;
       try {
-        await fetch("/api/settings", {
-          method: "PUT",
+        const resp = await fetch("/api/settings/test-ai", {
+          method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(this.settingsForm),
+          body: JSON.stringify({ ai: this.settingsForm.ai }),
+          signal: AbortSignal.timeout(25000),
         });
-        const resp = await fetch("/api/settings/test-ai", { method: "POST" });
-        const data = await resp.json();
+        const data = await resp.json().catch(() => ({}));
         this.aiTestMsgOk = Boolean(data.ok);
-        this.aiTestMsg = data.message || "";
-      } catch (_) {
+        this.aiTestMsg = data.message || (resp.ok ? "" : "测试请求失败");
+      } catch (err) {
         this.aiTestMsgOk = false;
-        this.aiTestMsg = "测试请求异常，请检查网络";
+        this.aiTestMsg = (err && (err.name === "TimeoutError" || err.name === "AbortError"))
+          ? "连通性测试超时（25 秒），请检查网络或代理"
+          : "测试请求异常，请检查网络";
       } finally {
         this.aiTestLoading = false;
       }

@@ -2698,36 +2698,88 @@
   <!-- MODAL 3: SYSTEM SETTINGS (AI + LIVE MODELS + CACHE + MULTI-MOUNTS)     -->
   <!-- ====================================================================== -->
   <dialog id="settingsDialog" x-ref="settingsDialog" closedby="any" aria-labelledby="settingsDialogTitle">
-    <div class="w-[min(94vw,820px)] max-h-[88vh] flex flex-col bg-[var(--bg-elevated)]">
+    <div class="w-[min(96vw,1120px)] h-[min(90vh,880px)] flex flex-col bg-[var(--bg-elevated)]">
       <div class="shrink-0 px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-2">
         <div class="min-w-0">
-          <h2 id="settingsDialogTitle" class="font-serif-cn text-lg font-bold">系统设置</h2>
-          <p class="text-xs opacity-70">空间个性化外观、版本在线更新、AI 模型切换、缓存清理与工作流配置</p>
+          <h2 id="settingsDialogTitle" class="font-serif-cn text-xl font-bold">系统设置</h2>
+          <p class="text-sm opacity-70">外观标识、版本更新、AI 模型配置、路径映射与拓展插件工作台</p>
         </div>
         <button type="button" @click="$refs.settingsDialog.close()" class="w-8 h-8 rounded-lg bg-[var(--bg-muted)] shrink-0">✕</button>
       </div>
 
-      <form @submit.prevent="saveSettings()" class="flex-1 min-h-0 overflow-y-auto p-3.5 sm:p-5 flex flex-col gap-4 text-xs">
+      <form @submit.prevent="saveSettings(true)" class="flex-1 min-h-0 flex flex-col text-sm">
+        <div class="flex-1 min-h-0 flex flex-col sm:flex-row">
+          <nav class="shrink-0 sm:w-52 border-b sm:border-b-0 sm:border-r border-[var(--border-subtle)] bg-[var(--bg-muted)]/40 p-2.5 flex sm:flex-col gap-1.5 overflow-x-auto sm:overflow-y-auto">
+            <button
+              type="button"
+              @click="setSettingsTab('general')"
+              :class="settingsTab === 'general' ? 'seal-btn' : 'opacity-80 hover:bg-[var(--bg-muted)]'"
+              class="whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition"
+            >通用与外观</button>
+            <button
+              type="button"
+              @click="setSettingsTab('ai')"
+              :class="settingsTab === 'ai' ? 'seal-btn' : 'opacity-80 hover:bg-[var(--bg-muted)]'"
+              class="whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition"
+            >AI 模型</button>
+            <button
+              type="button"
+              @click="setSettingsTab('prompts')"
+              :class="settingsTab === 'prompts' ? 'seal-btn' : 'opacity-80 hover:bg-[var(--bg-muted)]'"
+              class="whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition"
+            >识图提示词</button>
+            <button
+              type="button"
+              @click="setSettingsTab('asr')"
+              :class="settingsTab === 'asr' ? 'seal-btn' : 'opacity-80 hover:bg-[var(--bg-muted)]'"
+              class="whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition"
+            >语音转写</button>
+            <button
+              type="button"
+              @click="setSettingsTab('paths')"
+              :class="settingsTab === 'paths' ? 'seal-btn' : 'opacity-80 hover:bg-[var(--bg-muted)]'"
+              class="whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition"
+            >路径与目录</button>
+            <button
+              type="button"
+              @click="setSettingsTab('storage')"
+              :class="settingsTab === 'storage' ? 'seal-btn' : 'opacity-80 hover:bg-[var(--bg-muted)]'"
+              class="whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition"
+            >存储与缓存</button>
+            <button
+              type="button"
+              @click="setSettingsTab('plugins')"
+              :class="settingsTab === 'plugins' ? 'seal-btn' : 'opacity-80 hover:bg-[var(--bg-muted)]'"
+              class="whitespace-nowrap text-left px-3.5 py-2.5 rounded-xl text-sm font-semibold transition"
+            >拓展插件</button>
+          </nav>
+
+          <div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 flex flex-col gap-4 text-sm">
+            <section x-show="settingsTab === 'general'" class="flex flex-col gap-4">
+              <div>
+                <div class="text-base font-bold">通用设置与空间外观</div>
+                <div class="text-[13px] opacity-70 mt-0.5">定制品牌标识、头像 Banner 与双源在线热更新检测</div>
+              </div>
         <!-- Personalization & Branding Section -->
         <div x-ref="brandingSettingsSection" class="p-4 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/35 flex flex-col gap-3.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="font-semibold text-sm">🎨 个性化与空间外观</div>
-              <div class="text-[11px] opacity-65">默认展示「空影 (koshow)」视觉标识，您可随时上传自己的头像、Banner 与 Logo，或修改资源库名称与 Slogan</div>
+              <div class="font-semibold text-base">个性化与空间外观</div>
+              <div class="text-[13px] opacity-65">默认展示「空影 (koshow)」视觉标识，您可随时上传自己的头像、Banner 与 Logo，或修改资源库名称与 Slogan</div>
             </div>
-            <div class="inline-flex rounded-lg border border-[var(--border-subtle)] overflow-hidden text-[11px]">
+            <div class="inline-flex rounded-lg border border-[var(--border-subtle)] overflow-hidden text-[13px]">
               <button
                 type="button"
                 @click="settingsForm.site.default_theme = 'light'; applyTheme('light')"
                 :class="settingsForm.site.default_theme === 'light' ? 'seal-btn' : 'bg-[var(--bg-elevated)] opacity-80'"
                 class="px-2.5 py-1 font-medium transition"
-              >☀️ 极简浅色</button>
+              >极简浅色</button>
               <button
                 type="button"
                 @click="settingsForm.site.default_theme = 'dark'; applyTheme('dark')"
                 :class="settingsForm.site.default_theme === 'dark' ? 'seal-btn' : 'bg-[var(--bg-elevated)] opacity-80'"
                 class="px-2.5 py-1 font-medium transition"
-              >🌙 深邃暗夜</button>
+              >深邃暗夜</button>
             </div>
           </div>
 
@@ -2746,7 +2798,7 @@
             </div>
           </div>
 
-          <label class="inline-flex items-center gap-2 text-[11px] opacity-85 cursor-pointer self-start select-none">
+          <label class="inline-flex items-center gap-2 text-[13px] opacity-85 cursor-pointer self-start select-none">
             <input type="checkbox" x-model="settingsForm.site.show_brand_watermark" />
             <span>在顶部开屏 Banner 底层显示「空影」书法氛围水印</span>
           </label>
@@ -2756,7 +2808,7 @@
             <div class="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-2">
               <div class="flex items-center justify-between">
                 <span class="font-semibold">个人头像</span>
-                <button type="button" @click="resetBranding('avatar')" :disabled="brandingUploading.avatar" class="text-[11px] opacity-70 hover:text-[var(--accent-seal)]">恢复默认</button>
+                <button type="button" @click="resetBranding('avatar')" :disabled="brandingUploading.avatar" class="text-[13px] opacity-70 hover:text-[var(--accent-seal)]">恢复默认</button>
               </div>
               <div class="flex items-center gap-3">
                 <img :src="brandingUrl('avatar')" alt="头像预览" class="w-12 h-12 rounded-full object-cover border border-[var(--border-strong)] shrink-0" />
@@ -2771,7 +2823,7 @@
             <div class="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-2">
               <div class="flex items-center justify-between">
                 <span class="font-semibold">Banner 横幅</span>
-                <button type="button" @click="resetBranding('banner')" :disabled="brandingUploading.banner" class="text-[11px] opacity-70 hover:text-[var(--accent-seal)]">恢复默认</button>
+                <button type="button" @click="resetBranding('banner')" :disabled="brandingUploading.banner" class="text-[13px] opacity-70 hover:text-[var(--accent-seal)]">恢复默认</button>
               </div>
               <div class="flex items-center gap-3">
                 <img :src="brandingUrl('banner')" alt="Banner预览" class="w-20 h-12 rounded-lg object-cover border border-[var(--border-strong)] shrink-0" />
@@ -2786,7 +2838,7 @@
             <div class="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-col gap-2">
               <div class="flex items-center justify-between">
                 <span class="font-semibold">应用 Logo（同步 App 图标）</span>
-                <button type="button" @click="resetBranding('logo')" :disabled="brandingUploading.logo" class="text-[11px] opacity-70 hover:text-[var(--accent-seal)]">恢复默认</button>
+                <button type="button" @click="resetBranding('logo')" :disabled="brandingUploading.logo" class="text-[13px] opacity-70 hover:text-[var(--accent-seal)]">恢复默认</button>
               </div>
               <div class="flex items-center gap-3">
                 <img :src="brandingUrl('logo')" alt="Logo预览" class="w-12 h-12 rounded-xl object-cover border border-[var(--border-strong)] shrink-0" />
@@ -2803,25 +2855,25 @@
         <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-2.5">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="font-semibold text-sm flex items-center gap-2">
-                <span>🔄 版本与在线更新</span>
-                <span class="px-2 py-0.5 rounded-md bg-[var(--bg-muted)] font-mono-tech text-[11px]" x-text="'v' + (appVersion || '1.0.0')"></span>
+              <div class="font-semibold text-base flex items-center gap-2">
+                <span>版本与在线更新</span>
+                <span class="px-2 py-0.5 rounded-md bg-[var(--bg-muted)] font-mono-tech text-[13px]" x-text="'v' + (appVersion || '1.0.0')"></span>
               </div>
-              <div class="text-[11px] opacity-65 mt-0.5">自动优先直连 GitHub 官方源，国内受限网络自动切换加速镜像检查并一键更新</div>
+              <div class="text-[13px] opacity-65 mt-0.5">自动优先直连 GitHub 官方源，国内受限网络自动切换加速镜像检查并一键更新</div>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <button type="button" @click="checkAppUpdate(true)" :disabled="updateChecking" class="px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] font-medium disabled:opacity-50">
                 <span x-text="updateChecking ? '正在检查...' : '检查更新'"></span>
               </button>
               <button x-show="updateInfo && updateInfo.has_update" type="button" @click="applyAppUpdate()" :disabled="updateApplying || updateRestarting" class="seal-btn px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50">
-                <span x-text="updateRestarting ? '正在重启生效...' : (updateApplying ? '正在拉取更新...' : '⚡ 一键在线更新')"></span>
+                <span x-text="updateRestarting ? '正在重启生效...' : (updateApplying ? '正在拉取更新...' : '一键在线更新')"></span>
               </button>
               <button x-show="updateInfo && updateInfo.restart_required && !updateInfo.has_update" type="button" @click="restartAppService()" :disabled="updateApplying || updateRestarting" class="seal-btn px-3 py-1.5 rounded-lg font-semibold disabled:opacity-50">
-                <span x-text="updateRestarting ? '正在重启生效...' : '🔄 重启服务应用更新'"></span>
+                <span x-text="updateRestarting ? '正在重启生效...' : '重启服务应用更新'"></span>
               </button>
             </div>
           </div>
-          <div x-show="updateInfo && updateInfo.message" class="px-3 py-2 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2" :class="updateInfo?.has_update ? 'qs-banner-running' : (updateInfo?.reachable === false ? 'qs-banner-error' : 'qs-banner-success')">
+          <div x-show="updateInfo && updateInfo.message" class="px-3 py-2 rounded-lg border text-[13px] flex flex-wrap items-center justify-between gap-2" :class="updateInfo?.has_update ? 'qs-banner-running' : (updateInfo?.reachable === false ? 'qs-banner-error' : 'qs-banner-success')">
             <span x-text="updateInfo?.message"></span>
             <div x-show="updateInfo?.has_update" class="flex items-center gap-2 shrink-0">
               <a :href="updateInfo?.dmg_url" target="_blank" rel="noopener noreferrer" class="underline hover:text-[var(--accent-seal)]">下载新版 DMG (GitHub)</a>
@@ -2829,8 +2881,15 @@
               <a :href="updateInfo?.dmg_mirror_url" target="_blank" rel="noopener noreferrer" class="underline hover:text-[var(--accent-seal)]">国内镜像下载</a>
             </div>
           </div>
-          <pre x-show="updateInfo && updateInfo.has_update && updateInfo.release_notes" class="p-2.5 rounded-lg bg-[var(--bg-muted)] text-[11px] whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto" x-text="updateInfo?.release_notes"></pre>
+          <pre x-show="updateInfo && updateInfo.has_update && updateInfo.release_notes" class="p-2.5 rounded-lg bg-[var(--bg-muted)] text-[13px] whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto" x-text="updateInfo?.release_notes"></pre>
         </div>
+            </section>
+
+            <section x-show="settingsTab === 'ai'" class="flex flex-col gap-4">
+              <div>
+                <div class="text-base font-bold">AI 模型与接口配置</div>
+                <div class="text-[13px] opacity-70 mt-0.5">配置先进多模态模型或传统国产模型，拉取并实测可用模型列表</div>
+              </div>
         <!-- AI Provider Switch -->
         <div class="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[var(--bg-muted)]">
           <button
@@ -2882,11 +2941,11 @@
               <div class="flex items-center justify-between mb-1">
                 <label class="font-semibold">模型名称</label>
                 <div class="flex items-center gap-2">
-                  <button type="button" @click="fetchAvailableModels(true)" class="text-[11px] text-[var(--accent-jade)] hover:underline">
-                    🔄 拉取列表
+                  <button type="button" @click="fetchAvailableModels(true)" class="text-[13px] text-[var(--accent-jade)] hover:underline">
+                    拉取列表
                   </button>
-                  <button type="button" @click="probeModels()" :disabled="modelProbeLoading" class="text-[11px] text-[var(--accent-seal)] font-semibold hover:underline disabled:opacity-50">
-                    🔍 检测可用模型
+                  <button type="button" @click="probeModels()" :disabled="modelProbeLoading" class="text-[13px] text-[var(--accent-seal)] font-semibold hover:underline disabled:opacity-50">
+                    检测可用模型
                   </button>
                 </div>
               </div>
@@ -2919,14 +2978,14 @@
               <input type="checkbox" x-model="settingsForm.ai.gemini.use_batch_api" />
               <div>
                 <div class="font-semibold">开启 Gemini Batch 异步半价批处理</div>
-                <div class="opacity-70 text-[11px]">大批量入库提交异步任务省 50% 费用</div>
+                <div class="opacity-70 text-[13px]">大批量入库提交异步任务省 50% 费用</div>
               </div>
             </label>
             <label class="flex-1 min-w-0 w-full sm:min-w-[240px] flex items-center gap-2 cursor-pointer p-2.5 rounded-xl bg-[var(--bg-muted)]">
               <input type="checkbox" x-model="settingsForm.ai.auto_fallback_model" />
               <div>
                 <div class="font-semibold">旧模型弃用时自动切换至高性价比可用模型</div>
-                <div class="opacity-70 text-[11px]">遇到 404 下线报错自动降本迁移并提示</div>
+                <div class="opacity-70 text-[13px]">遇到 404 下线报错自动降本迁移并提示</div>
               </div>
             </label>
           </div>
@@ -2965,8 +3024,8 @@
             <div>
               <div class="flex items-center justify-between mb-1">
                 <label class="font-semibold">模型名称</label>
-                <button type="button" @click="fetchAvailableModels(true)" class="text-[11px] text-[var(--accent-seal)] hover:underline">
-                  🔄 拉取模型列表
+                <button type="button" @click="fetchAvailableModels(true)" class="text-[13px] text-[var(--accent-seal)] hover:underline">
+                  拉取模型列表
                 </button>
               </div>
               <select
@@ -2990,31 +3049,31 @@
           <div class="w-full h-1.5 rounded-full bg-black/20 overflow-hidden">
             <div class="h-full rounded-full bg-[var(--accent-seal)] qs-progress-indeterminate"></div>
           </div>
-          <div class="text-[11px] font-medium" x-text="modelProbeLoading ? modelProbeMsg : (aiTestLoading ? aiTestMsg : modelFetchMsg)"></div>
+          <div class="text-[13px] font-medium" x-text="modelProbeLoading ? modelProbeMsg : (aiTestLoading ? aiTestMsg : modelFetchMsg)"></div>
         </div>
 
-        <div class="flex items-center justify-between gap-2 text-[11px] px-1" x-show="(modelFetchMsg || modelProbeMsg) && !modelFetchLoading && !modelProbeLoading">
+        <div class="flex items-center justify-between gap-2 text-[13px] px-1" x-show="(modelFetchMsg || modelProbeMsg) && !modelFetchLoading && !modelProbeLoading">
           <span class="opacity-75" x-text="modelProbeMsg || modelFetchMsg"></span>
         </div>
 
         <!-- Probed Models Availability & Cost Recommendation Table -->
         <div x-show="modelProbeResults.length > 0" class="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)]/50 flex flex-col gap-1.5">
-          <div class="font-semibold text-[11px] opacity-85 mb-0.5">可用大模型实测反馈（按性价比排序）</div>
+          <div class="font-semibold text-[13px] opacity-85 mb-0.5">可用大模型实测反馈（按性价比排序）</div>
           <template x-for="pm in modelProbeResults" :key="pm.id">
-            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px]">
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[13px]">
               <div class="flex items-center gap-2 min-w-0">
-                <span x-text="pm.callable ? '✅' : '❌'"></span>
+                <span class="font-semibold" :class="pm.callable ? 'text-emerald-500' : 'text-red-500'" x-text="pm.callable ? '可用' : '不可用'"></span>
                 <span class="font-mono-tech font-semibold truncate" x-text="pm.id"></span>
-                <span x-show="pm.recommended" class="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[10px] shrink-0">性价比推荐</span>
+                <span x-show="pm.recommended" class="px-1.5 py-0.5 rounded bg-emerald-700 text-white text-xs shrink-0">性价比推荐</span>
                 <span class="opacity-65 hidden sm:inline truncate" x-text="pm.hint"></span>
               </div>
               <div class="flex items-center gap-2 shrink-0">
-                <span class="text-[10px]" :class="pm.callable ? 'text-emerald-400' : 'text-red-400'" x-text="pm.status_note"></span>
+                <span class="text-xs" :class="pm.callable ? 'text-emerald-400' : 'text-red-400'" x-text="pm.status_note"></span>
                 <button
                   x-show="pm.callable"
                   type="button"
                   @click="selectProbedModel(pm.id)"
-                  class="px-2 py-0.5 rounded seal-btn text-[10px]"
+                  class="px-2 py-0.5 rounded seal-btn text-xs"
                 >
                   选用
                 </button>
@@ -3022,18 +3081,24 @@
             </div>
           </template>
         </div>
+            </section>
 
+            <section x-show="settingsTab === 'prompts'" class="flex flex-col gap-4">
+              <div>
+                <div class="text-base font-bold">识图与对话提示词</div>
+                <div class="text-[13px] opacity-70 mt-0.5">自定义图片识图、视频接触表分析与助手对话的系统角色提示词</div>
+              </div>
         <!-- Customizable AI Prompts & Role Settings -->
         <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="font-semibold text-sm">✨ 自定义 AI 角色与识图提示词</div>
-              <div class="text-[11px] opacity-65">自由设定 AI 专家身份、识图侧重规则、总结风格与标签规范（系统自动锁定 JSON 输出格式）</div>
+              <div class="font-semibold text-base">自定义 AI 角色与识图提示词</div>
+              <div class="text-[13px] opacity-65">自由设定 AI 专家身份、识图侧重规则、总结风格与标签规范（系统自动锁定 JSON 输出格式）</div>
             </div>
             <button
               type="button"
               @click="resetActivePromptToDefault()"
-              class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[11px] shrink-0"
+              class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[13px] shrink-0"
             >
               ↺ 恢复本项默认
             </button>
@@ -3044,25 +3109,25 @@
               type="button"
               @click="activePromptTab = 'image_vision'"
               :class="activePromptTab === 'image_vision' ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] opacity-85'"
-              class="px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition"
+              class="px-3 py-1.5 rounded-lg border text-[13px] font-semibold transition"
             >
-              🖼 图片与视觉识图
+              图片与视觉识图
             </button>
             <button
               type="button"
               @click="activePromptTab = 'video_vision'"
               :class="activePromptTab === 'video_vision' ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] opacity-85'"
-              class="px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition"
+              class="px-3 py-1.5 rounded-lg border text-[13px] font-semibold transition"
             >
-              🎬 视频识图
+              视频识图
             </button>
             <button
               type="button"
               @click="activePromptTab = 'chat_assistant'"
               :class="activePromptTab === 'chat_assistant' ? 'seal-btn border-transparent' : 'bg-[var(--bg-muted)] border-[var(--border-subtle)] opacity-85'"
-              class="px-3 py-1.5 rounded-lg border text-[11px] font-semibold transition"
+              class="px-3 py-1.5 rounded-lg border text-[13px] font-semibold transition"
             >
-              💬 AI 助手对话
+              AI 助手对话
             </button>
           </div>
 
@@ -3070,24 +3135,30 @@
             x-model="settingsForm.ai.prompts[activePromptTab]"
             rows="6"
             placeholder="输入自定义 AI 角色设定与识图侧重要求..."
-            class="w-full p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[11px] leading-relaxed"
+            class="w-full p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[13px] leading-relaxed"
           ></textarea>
 
           <label class="flex items-center gap-2 cursor-pointer p-2.5 rounded-xl bg-[var(--bg-muted)]">
             <input type="checkbox" x-model="settingsForm.ai.prompts.include_voice_in_vision" />
             <div>
               <div class="font-semibold">视频识图时附带本地语音转写文案作为参考</div>
-              <div class="opacity-70 text-[11px]">勾选后若视频已有语音转写，AI 识图会结合口播关键词做总结（注意本地转写可能偶有同音错别字）</div>
+              <div class="opacity-70 text-[13px]">勾选后若视频已有语音转写，AI 识图会结合口播关键词做总结（注意本地转写可能偶有同音错别字）</div>
             </div>
           </label>
         </div>
+            </section>
 
+            <section x-show="settingsTab === 'asr'" class="flex flex-col gap-4">
+              <div>
+                <div class="text-base font-bold">本地语音转写与口播分流</div>
+                <div class="text-[13px] opacity-70 mt-0.5">配置 Whisper 本机算力、保留/重拍关键词以及桌面运行环境一键安装</div>
+              </div>
         <!-- Local ASR & Spoken Verdict Triage -->
         <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-3">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <div class="font-semibold text-sm">本地语音转写与口播分流</div>
-              <div class="text-[11px] opacity-65">仅截取开头 ≤30s + 结尾 ≤30s 音频；静音自动跳过，模型权重缓存于本机 data/cache/whisper/</div>
+              <div class="font-semibold text-base">本地语音转写与口播分流</div>
+              <div class="text-[13px] opacity-65">仅截取开头 ≤30s + 结尾 ≤30s 音频；静音自动跳过，模型权重缓存于本机 data/cache/whisper/</div>
             </div>
             <label class="flex items-center gap-1.5 cursor-pointer shrink-0">
               <input type="checkbox" x-model="settingsForm.asr.enabled" />
@@ -3097,18 +3168,18 @@
 
           <!-- Local Environment Check & One-Click Installer inside Settings -->
           <div class="p-2.5 rounded-xl bg-[var(--bg-muted)]/70 border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
-            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <div class="flex flex-wrap items-center gap-1.5 text-[13px]">
               <span class="font-semibold mr-1">本机算力检测:</span>
-              <span x-show="!clientConfig.is_mac_server && !clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-600 text-white">
+              <span x-show="!clientConfig.is_mac_server && !clientEnv.online" class="px-2 py-0.5 rounded text-xs font-medium bg-amber-600 text-white">
                 未连接本机助手
               </span>
-              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.ffmpeg ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'">
+              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-xs font-medium" :class="clientEnv.ffmpeg ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'">
                 FFmpeg <span x-text="clientEnv.ffmpeg ? '就绪' : '缺失'"></span>
               </span>
-              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.ffprobe ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'">
+              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-xs font-medium" :class="clientEnv.ffprobe ? 'bg-emerald-700 text-white' : 'bg-red-700 text-white'">
                 FFprobe <span x-text="clientEnv.ffprobe ? '就绪' : '缺失'"></span>
               </span>
-              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-[10px] font-medium" :class="clientEnv.asr_engine && clientEnv.asr_engine !== 'none' ? 'bg-emerald-700 text-white' : 'bg-amber-600 text-white'">
+              <span x-show="clientConfig.is_mac_server || clientEnv.online" class="px-2 py-0.5 rounded text-xs font-medium" :class="clientEnv.asr_engine && clientEnv.asr_engine !== 'none' ? 'bg-emerald-700 text-white' : 'bg-amber-600 text-white'">
                 Whisper <span x-text="clientEnv.asr_engine && clientEnv.asr_engine !== 'none' ? clientEnv.asr_engine : '未安装'"></span>
               </span>
               <span x-show="clientInstallState.message" class="opacity-75 truncate max-w-[200px]" x-text="clientInstallState.message"></span>
@@ -3118,17 +3189,17 @@
                 type="button"
                 @click="checkClientEnv(true)"
                 :disabled="envCheckLoading"
-                class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[11px] disabled:opacity-50"
-                x-text="envCheckLoading ? '⏳ 检测中...' : '🔄 检测本机环境'"
+                class="px-2.5 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-[13px] disabled:opacity-50"
+                x-text="envCheckLoading ? '检测中...' : '检测本机环境'"
               ></button>
               <button
                 x-show="(!clientConfig.is_mac_server && !clientEnv.online) || !clientEnv.ffmpeg || !clientEnv.ffprobe || !clientEnv.asr_engine || clientEnv.asr_engine === 'none'"
                 type="button"
                 @click="triggerClientInstall()"
                 :disabled="clientInstallState.running"
-                class="seal-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold disabled:opacity-50"
+                class="seal-btn px-2.5 py-1 rounded-lg text-[13px] font-semibold disabled:opacity-50"
               >
-                <span x-text="clientInstallState.running ? '正在安装...' : ((!clientConfig.is_mac_server && !clientEnv.online) ? '⚡ 一键安装本机助手' : '⚡ 一键安装依赖')"></span>
+                <span x-text="clientInstallState.running ? '正在安装...' : ((!clientConfig.is_mac_server && !clientEnv.online) ? '一键安装本机助手' : '一键安装依赖')"></span>
               </button>
             </div>
           </div>
@@ -3137,12 +3208,12 @@
             <div class="w-full h-1.5 rounded-full bg-black/20 overflow-hidden">
               <div class="h-full rounded-full bg-[var(--accent-seal)] qs-progress-indeterminate"></div>
             </div>
-            <div class="text-[11px] opacity-80" x-text="clientInstallState.running ? (clientInstallState.message || '正在安装依赖...') : '正在检测本机 FFmpeg 与 Whisper 环境...'"></div>
+            <div class="text-[13px] opacity-80" x-text="clientInstallState.running ? (clientInstallState.message || '正在安装依赖...') : '正在检测本机 FFmpeg 与 Whisper 环境...'"></div>
           </div>
 
           <div
             x-show="envCheckBanner.message && !envCheckLoading"
-            class="px-2.5 py-1.5 rounded-lg border text-[11px] font-medium"
+            class="px-2.5 py-1.5 rounded-lg border text-[13px] font-medium"
             :class="envCheckBanner.type === 'error' ? 'qs-banner-error' : 'qs-banner-success'"
             x-text="envCheckBanner.message"
           ></div>
@@ -3180,35 +3251,41 @@
             </div>
           </div>
         </div>
+            </section>
 
+            <section x-show="settingsTab === 'storage'" class="flex flex-col gap-4">
+              <div>
+                <div class="text-base font-bold">存储与缓存管理</div>
+                <div class="text-[13px] opacity-70 mt-0.5">查看各类缓存体积、设置 720p 代理自动淘汰上限及按需清理临时文件</div>
+              </div>
         <!-- Storage & Cache Governance Section -->
         <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-3">
           <div class="flex items-center justify-between">
-            <span class="font-semibold text-sm">存储与缓存管理</span>
-            <span class="text-[11px] opacity-65">清理缓存不会删除数据库中的 AI 描述、标签与分类</span>
+            <span class="font-semibold text-base">存储与缓存管理</span>
+            <span class="text-[13px] opacity-65">清理缓存不会删除数据库中的 AI 描述、标签与分类</span>
           </div>
 
           <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
             <div class="p-2 rounded-xl bg-[var(--bg-muted)]">
-              <div class="text-[11px] opacity-65">缩略图</div>
+              <div class="text-[13px] opacity-65">缩略图</div>
               <div class="font-mono-tech font-bold mt-0.5" x-text="formatBytes(cacheStats.thumbnails?.bytes || 0)"></div>
             </div>
             <div class="p-2 rounded-xl bg-[var(--bg-muted)]">
-              <div class="text-[11px] opacity-65">720p 代理</div>
+              <div class="text-[13px] opacity-65">720p 代理</div>
               <div class="font-mono-tech font-bold mt-0.5" x-text="formatBytes(cacheStats.proxies?.bytes || 0)"></div>
             </div>
             <div class="p-2 rounded-xl bg-[var(--bg-muted)]" :title="cacheStats.whisper?.path || 'data/cache/whisper'">
-              <div class="text-[11px] opacity-65">语音模型</div>
+              <div class="text-[13px] opacity-65">语音模型</div>
               <div class="font-mono-tech font-bold mt-0.5" x-text="formatBytes(cacheStats.whisper?.bytes || 0)"></div>
               <span x-show="cacheStats._helper_cache" class="text-[9px] text-[var(--accent-jade)] block">含 Mac 本机</span>
             </div>
             <div class="p-2 rounded-xl bg-[var(--bg-muted)]" :title="cacheStats.tmp?.path || 'data/cache/tmp'">
-              <div class="text-[11px] opacity-65">临时/AI音频缓存</div>
+              <div class="text-[13px] opacity-65">临时/AI音频缓存</div>
               <div class="font-mono-tech font-bold mt-0.5" x-text="formatBytes(cacheStats.tmp?.bytes || 0)"></div>
               <span x-show="(cacheStats.tmp?.ai_audio_cache?.bytes || 0) > 0" class="text-[9px] text-[var(--accent-seal)] block" x-text="'含AI临时 ' + formatBytes(cacheStats.tmp?.ai_audio_cache?.bytes || 0)"></span>
             </div>
             <div class="p-2 rounded-xl bg-[var(--bg-muted)]">
-              <div class="text-[11px] opacity-65">核心库</div>
+              <div class="text-[13px] opacity-65">核心库</div>
               <div class="font-mono-tech font-bold mt-0.5" x-text="formatBytes(cacheStats.vault_db?.bytes || 0)"></div>
             </div>
           </div>
@@ -3233,7 +3310,7 @@
                 重建缩略图
               </button>
               <button type="button" @click="syncMissingAssets()" :disabled="Boolean(cacheActionLoading)" class="px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--accent-jade)] disabled:opacity-50">
-                <span x-text="cacheActionLoading === 'sync_missing' ? '校验中...' : '🔄 同步校验已删原片'"></span>
+                <span x-text="cacheActionLoading === 'sync_missing' ? '校验中...' : '同步校验已删原片'"></span>
               </button>
             </div>
           </div>
@@ -3242,26 +3319,32 @@
             <div class="w-full h-1.5 rounded-full bg-black/20 overflow-hidden">
               <div class="h-full rounded-full bg-[var(--accent-seal)] qs-progress-indeterminate"></div>
             </div>
-            <div class="text-[11px] opacity-80" x-text="cacheActionBanner.message || '正在清理缓存...'"></div>
+            <div class="text-[13px] opacity-80" x-text="cacheActionBanner.message || '正在清理缓存...'"></div>
           </div>
 
           <div
             x-show="cacheActionBanner.message && !cacheActionLoading"
-            class="px-2.5 py-1.5 rounded-lg border text-[11px] font-medium qs-banner-success"
+            class="px-2.5 py-1.5 rounded-lg border text-[13px] font-medium qs-banner-success"
             x-text="cacheActionBanner.message"
           ></div>
         </div>
+            </section>
 
+            <section x-show="settingsTab === 'paths'" class="flex flex-col gap-4">
+              <div>
+                <div class="text-base font-bold">路径过滤与多盘符映射</div>
+                <div class="text-[13px] opacity-70 mt-0.5">配置语义路径过滤词以及本地或外接磁盘的目录映射规则</div>
+              </div>
         <!-- Semantic Path Stopwords Config -->
         <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-2">
           <div>
             <div class="font-semibold">智能有效路径识别（自动过滤泛化目录名）</div>
-            <div class="text-[11px] opacity-65">目录路径提取时自动跳过以下泛化/设备词，向上锁定真正代表项目选题的文件夹（逗号分隔，保存后自动重算现有库路径）</div>
+            <div class="text-[13px] opacity-65">目录路径提取时自动跳过以下泛化/设备词，向上锁定真正代表项目选题的文件夹（逗号分隔，保存后自动重算现有库路径）</div>
           </div>
           <textarea
             x-model="scannerStopwordsStr"
             rows="2"
-            class="w-full p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-[11px]"
+            class="w-full p-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-[13px]"
           ></textarea>
         </div>
 
@@ -3270,7 +3353,7 @@
           <div class="flex items-center justify-between">
             <div>
               <div class="font-semibold">多盘符路径映射（可选，用于外接盘 / 已挂载 NAS 跨机兼容）</div>
-              <div class="text-[11px] opacity-65">纯本机使用可保持留空；若素材位于已挂载的 NAS 磁盘，可记录盘符名称便于统一索引</div>
+              <div class="text-[13px] opacity-65">纯本机使用可保持留空；若素材位于已挂载的 NAS 磁盘，可记录盘符名称便于统一索引</div>
             </div>
             <button type="button" @click="addMountRow()" class="px-2.5 py-1 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]">+ 添加盘符</button>
           </div>
@@ -3284,15 +3367,21 @@
             </div>
           </template>
         </div>
+            </section>
 
+            <section x-show="settingsTab === 'plugins'" class="flex flex-col gap-4">
+              <div>
+                <div class="text-base font-bold">拓展插件管理</div>
+                <div class="text-[13px] opacity-70 mt-0.5">启用及配置智能音频库与 AI 文案包装拓展工作台参数</div>
+              </div>
         <!-- Smart Audio Vault Extension Plugin -->
         <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-3">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <div class="font-semibold">🎵 智能音频库拓展插件（音乐与音效独立工作台）</div>
-              <div class="text-[11px] opacity-65">开启后在顶部横幅显示「智能音频库」入口；支持本地音乐音效归档、开源曲库检索与 AI 配乐生成</div>
+              <div class="font-semibold">智能音频库拓展插件（音乐与音效独立工作台）</div>
+              <div class="text-[13px] opacity-65">开启后在顶部横幅显示「智能音频库」入口；支持本地音乐音效归档、开源曲库检索与 AI 配乐生成</div>
             </div>
-            <label class="inline-flex items-center gap-1.5 text-xs font-medium shrink-0 cursor-pointer">
+            <label class="inline-flex items-center gap-1.5 text-sm font-medium shrink-0 cursor-pointer">
               <input type="checkbox" x-model="settingsForm.audio_plugin.enabled" class="rounded" />
               <span>启用插件</span>
             </label>
@@ -3300,15 +3389,15 @@
 
           <div class="p-3 rounded-xl bg-[var(--bg-muted)]/60 border border-[var(--border-subtle)] flex flex-col gap-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-xs font-semibold">音频识音与 AI 配乐接口模式</span>
-              <div class="inline-flex rounded-lg border border-[var(--border-subtle)] overflow-hidden text-[11px]">
+              <span class="text-sm font-semibold">音频识音与 AI 配乐接口模式</span>
+              <div class="inline-flex rounded-lg border border-[var(--border-subtle)] overflow-hidden text-[13px]">
                 <button
                   type="button"
                   @click="settingsForm.audio_plugin.ai_mode = 'global'"
                   :class="settingsForm.audio_plugin.ai_mode !== 'custom' ? 'seal-btn font-semibold' : 'bg-[var(--bg-elevated)] opacity-80'"
                   class="px-3 py-1 transition"
                 >
-                  🔗 复用系统全局 API（默认）
+                  复用系统全局 API（默认）
                 </button>
                 <button
                   type="button"
@@ -3316,17 +3405,17 @@
                   :class="settingsForm.audio_plugin.ai_mode === 'custom' ? 'seal-btn font-semibold' : 'bg-[var(--bg-elevated)] opacity-80'"
                   class="px-3 py-1 transition"
                 >
-                  🔑 使用单独 API
+                  使用单独 API
                 </button>
               </div>
             </div>
 
-            <div x-show="settingsForm.audio_plugin.ai_mode !== 'custom'" class="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div x-show="settingsForm.audio_plugin.ai_mode !== 'custom'" class="p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 text-[13px]">
               <span class="leading-relaxed opacity-90" x-text="globalAudioSummaryText()"></span>
               <button
                 type="button"
                 @click="scrollSettingsToTop()"
-                class="px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[11px] font-medium shrink-0"
+                class="px-2.5 py-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[13px] font-medium shrink-0"
               >
                 ↑ 前往修改全局 API
               </button>
@@ -3334,36 +3423,36 @@
 
             <div x-show="settingsForm.audio_plugin.ai_mode === 'custom'" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
               <div>
-                <label class="block text-[11px] opacity-70 mb-1">独立接口协议</label>
+                <label class="block text-[13px] opacity-70 mb-1">独立接口协议</label>
                 <select
                   x-model="settingsForm.audio_plugin.custom_ai.provider"
                   @change="if (settingsForm.audio_plugin.custom_ai.provider === 'gemini' && settingsForm.audio_plugin.custom_ai.base_url.includes('aliyuncs')) { settingsForm.audio_plugin.custom_ai.base_url = 'https://generativelanguage.googleapis.com/v1beta'; settingsForm.audio_plugin.custom_ai.model = 'gemini-3.5-flash-lite'; } else if (settingsForm.audio_plugin.custom_ai.provider === 'openai_compat' && settingsForm.audio_plugin.custom_ai.base_url.includes('googleapis')) { settingsForm.audio_plugin.custom_ai.base_url = 'https://dashscope.aliyuncs.com/compatible-mode/v1'; settingsForm.audio_plugin.custom_ai.model = 'qwen-vl-plus'; }"
-                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-sm"
                 >
                   <option value="gemini">Google Gemini 原生协议（支持听音命名 + Lyria 3.5 配乐）</option>
                   <option value="openai_compat">OpenAI 兼容协议（支持检索翻译、分类命名与文案统筹）</option>
                 </select>
               </div>
               <div>
-                <label class="block text-[11px] opacity-70 mb-1">独立分析模型名称</label>
+                <label class="block text-[13px] opacity-70 mb-1">独立分析模型名称</label>
                 <input
                   type="text"
                   x-model="settingsForm.audio_plugin.custom_ai.model"
                   placeholder="gemini-3.5-flash-lite"
-                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-xs"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-sm"
                 />
               </div>
               <div>
-                <label class="block text-[11px] opacity-70 mb-1">独立 Base URL</label>
+                <label class="block text-[13px] opacity-70 mb-1">独立 Base URL</label>
                 <input
                   type="text"
                   x-model="settingsForm.audio_plugin.custom_ai.base_url"
                   placeholder="https://generativelanguage.googleapis.com/v1beta"
-                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-xs"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-sm"
                 />
               </div>
               <div>
-                <label class="block text-[11px] opacity-70 mb-1">
+                <label class="block text-[13px] opacity-70 mb-1">
                   独立 API Key
                   <span class="opacity-65" x-show="settingsMeta.audio_custom_key_masked" x-text="'（已配置: ' + settingsMeta.audio_custom_key_masked + '）'"></span>
                 </label>
@@ -3371,7 +3460,7 @@
                   type="password"
                   x-model="settingsForm.audio_plugin.custom_ai.api_key"
                   :placeholder="settingsMeta.audio_custom_key_masked ? ('已保存: ' + settingsMeta.audio_custom_key_masked + '（留空保持不变）') : '填写音频插件专用 API Key'"
-                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-xs"
+                  class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-elevated)] font-mono-tech text-sm"
                 />
               </div>
             </div>
@@ -3379,33 +3468,33 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="sm:col-span-2">
-              <label class="block text-[11px] opacity-70 mb-1">本机音频归档根目录（留空默认存在数据目录 audio_vault）</label>
+              <label class="block text-[13px] opacity-70 mb-1">本机音频归档根目录（留空默认存在数据目录 audio_vault）</label>
               <div class="flex items-center gap-2">
                 <input
                   type="text"
                   x-model="settingsForm.audio_plugin.local_root"
                   :placeholder="settingsMeta.audio_vault_rel || '默认自动创建 data/audio_vault'"
-                  class="flex-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+                  class="flex-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-sm"
                 />
-                <span class="shrink-0 text-[11px] font-semibold px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]" :class="settingsMeta.audio_vault_writable ? 'text-emerald-600' : 'text-amber-600'" x-text="settingsMeta.audio_vault_writable ? '可写就绪' : '待创建'"></span>
+                <span class="shrink-0 text-[13px] font-semibold px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]" :class="settingsMeta.audio_vault_writable ? 'text-emerald-600' : 'text-amber-600'" x-text="settingsMeta.audio_vault_writable ? '可写就绪' : '待创建'"></span>
               </div>
             </div>
             <div>
-              <label class="block text-[11px] opacity-70 mb-1">Freesound API Key（可选 · 扩展专业音效检索）</label>
+              <label class="block text-[13px] opacity-70 mb-1">Freesound API Key（可选 · 扩展专业音效检索）</label>
               <input
                 type="password"
                 x-model="settingsForm.audio_plugin.freesound_api_key"
                 :placeholder="settingsMeta.freesound_masked ? ('已保存: ' + settingsMeta.freesound_masked + '（留空保持不变）') : '不填也可直接使用 Openverse + Wikimedia 免Key检索'"
-                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-sm"
               />
             </div>
             <div>
-              <label class="block text-[11px] opacity-70 mb-1">Jamendo Client ID（可选 · 扩展免版税独立配乐）</label>
+              <label class="block text-[13px] opacity-70 mb-1">Jamendo Client ID（可选 · 扩展免版税独立配乐）</label>
               <input
                 type="password"
                 x-model="settingsForm.audio_plugin.jamendo_client_id"
                 :placeholder="settingsMeta.jamendo_masked ? ('已保存: ' + settingsMeta.jamendo_masked + '（留空保持不变）') : '可选，填写后并行检索 Jamendo 音乐库'"
-                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-sm"
               />
             </div>
           </div>
@@ -3415,21 +3504,21 @@
         <div class="p-4 rounded-xl border border-[var(--border-subtle)] flex flex-col gap-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="font-semibold text-sm flex items-center gap-2">
-                <span>🎬 AI 智能包装拓展插件</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/15 text-amber-700">智能音频包装</span>
+              <div class="font-semibold text-base flex items-center gap-2">
+                <span>AI 智能包装拓展插件</span>
+                <span class="px-2 py-0.5 rounded-full text-xs bg-amber-500/15 text-amber-700">智能音频包装</span>
               </div>
-              <div class="text-[11px] opacity-65">720p 参考片声画同步配乐/音效、实时 VU 防爆音闪避混音、FCPXML 原生角色回批与 AI 临时缓存自动清理</div>
+              <div class="text-[13px] opacity-65">720p 参考片声画同步配乐/音效、实时 VU 防爆音闪避混音、FCPXML 原生角色回批与 AI 临时缓存自动清理</div>
             </div>
             <div class="flex items-center gap-3">
               <button
                 type="button"
                 @click="openPackagingTab()"
-                class="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[11px] font-semibold"
+                class="px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-seal)] text-[13px] font-semibold"
               >
                 打开智能包装台 ↗
               </button>
-              <label class="flex items-center gap-1.5 text-xs font-medium cursor-pointer select-none">
+              <label class="flex items-center gap-1.5 text-sm font-medium cursor-pointer select-none">
                 <input type="checkbox" x-model="settingsForm.packaging_plugin.enabled" class="rounded" />
                 <span>启用入口</span>
               </label>
@@ -3438,36 +3527,54 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label class="block text-[11px] opacity-70 mb-1">AI 生成草稿与包装临时缓存自动清理周期（小时）</label>
+              <label class="block text-[13px] opacity-70 mb-1">AI 生成草稿与包装临时缓存自动清理周期（小时）</label>
               <input
                 type="number"
                 min="1"
                 max="168"
                 step="1"
                 x-model.number="settingsForm.packaging_plugin.auto_cache_cleanup_hours"
-                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-sm"
               />
             </div>
             <div>
-              <label class="block text-[11px] opacity-70 mb-1">AI 临时音频草稿总缓存上限（MB，超出按最旧自动淘汰）</label>
+              <label class="block text-[13px] opacity-70 mb-1">AI 临时音频草稿总缓存上限（MB，超出按最旧自动淘汰）</label>
               <input
                 type="number"
                 min="50"
                 max="2048"
                 step="50"
                 x-model.number="settingsForm.packaging_plugin.max_cache_mb"
-                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-xs"
+                class="w-full px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-sm"
               />
             </div>
           </div>
         </div>
+            </section>
+          </div>
+        </div>
 
-        <div class="flex items-center justify-between gap-3 pt-1">
-          <button type="button" @click="testAiConnection()" class="px-4 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] font-medium">
-            测试 AI 连通性
+        <!-- Sticky Footer (always pinned above scroll pane) -->
+        <div class="shrink-0 border-t border-[var(--border-subtle)] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 bg-[var(--bg-elevated)]">
+          <button type="button" @click="testAiConnection()" :disabled="aiTestLoading" class="px-4 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] font-medium whitespace-nowrap disabled:opacity-60">
+            <span x-text="aiTestLoading ? '测试中...' : '测试 AI 连通性'">测试 AI 连通性</span>
           </button>
-          <span class="text-xs flex-1 truncate" :class="aiTestMsgOk ? 'text-emerald-400' : 'text-[var(--accent-seal)]'" x-text="aiTestMsg"></span>
-          <button type="submit" class="seal-btn px-5 py-2 rounded-xl font-semibold">保存系统设置</button>
+          <span class="text-sm flex-1 min-w-[140px] truncate" :class="aiTestMsgOk ? 'text-emerald-400' : 'text-[var(--accent-seal)]'" x-text="aiTestLoading ? '正在测试连通性...' : aiTestMsg"></span>
+          <div class="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              @click="saveSettings(false)"
+              :disabled="settingsSaving"
+              class="px-4 py-2 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:bg-[var(--bg-muted)]/80 font-medium whitespace-nowrap disabled:opacity-60"
+              x-text="settingsSaving ? '应用中...' : '应用'"
+            >应用</button>
+            <button
+              type="submit"
+              :disabled="settingsSaving"
+              class="seal-btn px-5 py-2 rounded-xl font-semibold whitespace-nowrap disabled:opacity-60"
+              x-text="settingsSaving ? '保存中...' : '保存并退出'"
+            >保存并退出</button>
+          </div>
         </div>
       </form>
     </div>

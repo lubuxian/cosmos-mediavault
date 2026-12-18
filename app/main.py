@@ -2009,11 +2009,14 @@ def api_update_settings(payload: SettingsPayload) -> dict[str, Any]:
         set_setting(conn, "runtime_overrides", merged_overrides)
         save_config_updates(new_patch)
 
-        # Recompute semantic paths if stopwords were edited
+        # Recompute semantic paths only for rows whose computed path actually changed
+        paths_changed = 0
         if payload.scanner is not None and "path_stopwords" in payload.scanner:
             eff_cfg = get_runtime_config(conn, load_config())
             cats = {int(c["id"]): c["name"] for c in list_categories(conn)}
-            rows = conn.execute("SELECT id, category_id, relative_path, source_path, subfolder FROM media_assets").fetchall()
+            rows = conn.execute(
+                "SELECT id, category_id, relative_path, source_path, subfolder, dir_level1, dir_level2, semantic_path FROM media_assets"
+            ).fetchall()
             for r in rows:
                 dl1, dl2, spath = extract_semantic_path(
                     r["relative_path"] or "",
@@ -2022,22 +2025,39 @@ def api_update_settings(payload: SettingsPayload) -> dict[str, Any]:
                     cats.get(int(r["category_id"]), "默认分类"),
                     cfg=eff_cfg,
                 )
-                conn.execute(
-                    "UPDATE media_assets SET dir_level1 = ?, dir_level2 = ?, semantic_path = ? WHERE id = ?",
-                    (dl1, dl2, spath, r["id"]),
-                )
-                sync_asset_fts(conn, int(r["id"]))
-            conn.commit()
+                if (dl1, dl2, spath) != (
+                    r["dir_level1"] or "",
+                    r["dir_level2"] or "",
+                    r["semantic_path"] or "",
+                ):
+                    conn.execute(
+                        "UPDATE media_assets SET dir_level1 = ?, dir_level2 = ?, semantic_path = ? WHERE id = ?",
+                        (dl1, dl2, spath, r["id"]),
+                    )
+                    sync_asset_fts(conn, int(r["id"]))
+                    paths_changed += 1
+                    if paths_changed % 200 == 0:
+                        conn.commit()
+            if paths_changed:
+                conn.commit()
+            return {"ok": True, "paths_changed": paths_changed}
         return {"ok": True}
     finally:
         conn.close()
 
 
 @app.post("/api/settings/test-ai")
-def api_test_ai() -> dict[str, Any]:
+def api_test_ai(payload: ModelsProbePayload | None = None) -> dict[str, Any]:
     conn, cfg = _open_db()
     try:
-        client = get_ai_client(cfg)
+        test_cfg = cfg
+        if payload and payload.ai:
+            ai_patch = json.loads(json.dumps(payload.ai))
+            for section in ("gemini", "openai_compat"):
+                if isinstance(ai_patch.get(section), dict) and not str(ai_patch[section].get("api_key") or "").strip():
+                    ai_patch[section].pop("api_key", None)
+            test_cfg = deep_merge(cfg, {"ai": ai_patch})
+        client = get_ai_client(test_cfg)
         ok, message = client.test_connection()
         return {"ok": ok, "message": message}
     finally:
