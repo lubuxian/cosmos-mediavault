@@ -271,7 +271,7 @@
 
   <!-- Hidden file pickers & preview audio element -->
   <input x-ref="videoFileInput" type="file" accept="video/*,.mp4,.mov,.m4v,.webm" class="hidden" @change="onVideoFileSelected($event)" />
-  <input x-ref="scriptFileInput" type="file" accept=".txt,.md,.srt,.vtt" class="hidden" @change="onScriptFileSelected($event)" />
+  <input x-ref="scriptFileInput" type="file" accept=".txt,.md,.srt,.vtt,.docx,.doc" class="hidden" @change="onScriptFileSelected($event)" />
   <input x-ref="extAudioInput" type="file" accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg,.aiff" multiple class="hidden" @change="onExtAudioFileSelected($event)" />
   <audio
     x-ref="rangePreviewPlayer"
@@ -1664,7 +1664,7 @@
       </div>
       <div class="flex items-center justify-between gap-2 text-xs">
         <span class="opacity-70">导入 .srt / .vtt 字幕将自动提取每句话的时间码，大幅提升闪避和段落切点准确度</span>
-        <button type="button" @click="$refs.scriptFileInput.click()" class="jade-btn px-2.5 py-1 rounded-lg text-[11px] shrink-0">导入 .srt/.txt</button>
+        <button type="button" @click="$refs.scriptFileInput.click()" class="jade-btn px-2.5 py-1 rounded-lg text-[11px] shrink-0">导入 .docx/.srt/.txt</button>
       </div>
       <textarea
         x-model="scriptText"
@@ -1780,6 +1780,6 @@
     x-text="toastMsg"
   ></div>
 
-  <script src="/static/packaging.js?v=20261215i"></script>
+  <script src="/static/packaging.js?v=20261225a"></script>
 </body>
 </html>

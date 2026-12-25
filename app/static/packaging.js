@@ -826,7 +826,7 @@ function packagingStudioApp() {
       if (!files.length) return;
       for (const f of files) {
         const lower = (f.name || "").toLowerCase();
-        if (lower.endsWith(".srt") || lower.endsWith(".vtt") || lower.endsWith(".txt") || lower.endsWith(".md")) {
+        if (lower.endsWith(".srt") || lower.endsWith(".vtt") || lower.endsWith(".txt") || lower.endsWith(".md") || lower.endsWith(".docx") || lower.endsWith(".doc")) {
           this.loadScriptFile(f);
         } else if (f.type.startsWith("video/") || /\.(mp4|mov|m4v|webm|mkv)$/i.test(lower)) {
           this.loadVideoFile(f);
@@ -1398,6 +1398,24 @@ function packagingStudioApp() {
 
     async loadScriptFile(file) {
       try {
+        const lower = String(file.name || "").toLowerCase();
+        if (lower.endsWith(".docx") || lower.endsWith(".doc")) {
+          const fd = new FormData();
+          fd.append("file", file, file.name);
+          const resp = await fetch("/api/audio/extract-script", { method: "POST", body: fd });
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (_) {
+            data = {};
+          }
+          if (!resp.ok || !data.ok) {
+            this.showToast(data.detail || "解析 Word 文档失败", "error");
+            return;
+          }
+          this.parseScriptInput(String(data.text || ""), file.name);
+          return;
+        }
         const txt = await file.text();
         this.parseScriptInput(txt, file.name);
       } catch (_) {

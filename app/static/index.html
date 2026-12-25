@@ -3468,7 +3468,7 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div class="sm:col-span-2">
-              <label class="block text-[13px] opacity-70 mb-1">本机音频归档根目录（留空默认存在数据目录 audio_vault）</label>
+              <label class="block text-[13px] opacity-70 mb-1">全局音频母库路径</label>
               <div class="flex items-center gap-2">
                 <input
                   type="text"
@@ -3476,8 +3476,21 @@
                   :placeholder="settingsMeta.audio_vault_rel || '默认自动创建 data/audio_vault'"
                   class="flex-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] font-mono-tech text-sm"
                 />
+                <button
+                  type="button"
+                  @click="pickAudioVaultFolder()"
+                  class="shrink-0 px-3 py-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-elevated)] hover:border-[var(--accent-jade)] text-[13px] font-semibold"
+                >浏览</button>
                 <span class="shrink-0 text-[13px] font-semibold px-2.5 py-1.5 rounded-lg bg-[var(--bg-muted)] border border-[var(--border-subtle)]" :class="settingsMeta.audio_vault_writable ? 'text-emerald-600' : 'text-amber-600'" x-text="settingsMeta.audio_vault_writable ? '可写就绪' : '待创建'"></span>
+                <button
+                  type="button"
+                  @click="scanAudioVaultNow()"
+                  :disabled="audioVaultScanStatus.running"
+                  class="shrink-0 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 text-[13px] font-semibold"
+                  x-text="audioVaultScanStatus.running ? '扫描中...' : '扫描建库'"
+                ></button>
               </div>
+              <div x-show="audioVaultScanStatus.message" class="mt-1 text-[12px] text-emerald-700 font-medium" x-text="audioVaultScanStatus.message"></div>
             </div>
             <div>
               <label class="block text-[13px] opacity-70 mb-1">Freesound API Key（可选 · 扩展专业音效检索）</label>

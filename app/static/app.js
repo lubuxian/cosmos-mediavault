@@ -261,6 +261,8 @@ function mediaVaultApp() {
       audio_vault_rel: "data/audio_vault",
       audio_vault_writable: false,
     },
+    audioVaultScanStatus: { running: false, message: "" },
+    _audioVaultScanTimer: null,
     availableModels: [],
     modelFetchMsg: "",
     modelFetchLoading: false,
@@ -3543,6 +3545,66 @@ function mediaVaultApp() {
       window.open("/audio", "_blank", "noopener");
     },
 
+    async pickAudioVaultFolder() {
+      let paths = null;
+      try {
+        const resp = await fetch(`${this.clientConfig.mac_helper_url}/pick-folder`, { method: "POST", mode: "cors" });
+        if (resp.ok) {
+          const data = await resp.json();
+          this.macHelper.online = true;
+          if (data.cancelled) return;
+          paths = data.paths || [];
+        }
+      } catch (_) {}
+      if (paths === null && this.clientConfig.is_mac_server) {
+        try {
+          const resp = await fetch("/api/picker/folder", { method: "POST" });
+          if (resp.ok) {
+            const data = await resp.json();
+            if (data.cancelled) return;
+            paths = data.paths || [];
+          }
+        } catch (_) {}
+      }
+      if (paths === null) {
+        this.showToast("未检测到本机助手，请先唤醒本机助手或手动填写路径", "error");
+        return;
+      }
+      const picked = String(paths[0] || "").trim().replace(/\/+$/, "");
+      if (!picked) return;
+      this.settingsForm.audio_plugin.local_root = picked;
+      this.showToast("已选定目录，点击保存后自动扫描建库");
+    },
+
+    async scanAudioVaultNow() {
+      try {
+        const resp = await fetch("/api/audio/scan-vault", { method: "POST" });
+        const data = await resp.json();
+        if (data.ok) {
+          this.audioVaultScanStatus = { running: Boolean(data.running), message: data.message || "正在扫描建库..." };
+          this.pollAudioVaultScan();
+        }
+      } catch (_) {
+        this.showToast("启动音频母库扫描失败", "error");
+      }
+    },
+
+    pollAudioVaultScan() {
+      if (this._audioVaultScanTimer) clearTimeout(this._audioVaultScanTimer);
+      this._audioVaultScanTimer = setTimeout(async () => {
+        try {
+          const resp = await fetch("/api/audio/scan-status");
+          if (resp.ok) {
+            const data = await resp.json();
+            this.audioVaultScanStatus = { running: Boolean(data.running), message: data.message || "" };
+            if (data.running) {
+              this.pollAudioVaultScan();
+            }
+          }
+        } catch (_) {}
+      }, 800);
+    },
+
     openPackagingTab() {
       window.open("/packaging", "_blank", "noopener");
     },
@@ -4091,6 +4153,8 @@ function mediaVaultApp() {
           signal: AbortSignal.timeout(30000),
         });
         if (resp.ok) {
+          let saveData = {};
+          try { saveData = await resp.json(); } catch (_) {}
           this.audioPluginEnabled = Boolean(this.settingsForm.audio_plugin?.enabled);
           this.packagingPluginEnabled = Boolean(this.settingsForm.packaging_plugin?.enabled);
           if (this.activeMacWorkerConfig) {
@@ -4099,7 +4163,12 @@ function mediaVaultApp() {
               path_stopwords: [...(this.settingsForm.scanner?.path_stopwords || [])],
             };
           }
-          this.showToast(closeAfter ? "设置已保存" : "设置已应用");
+          if (saveData.audio_vault_scan_started) {
+            this.showToast("设置已保存，正在自动扫描新音频母库建库...");
+            this.pollAudioVaultScan();
+          } else {
+            this.showToast(closeAfter ? "设置已保存" : "设置已应用");
+          }
           if (closeAfter) {
             this.$refs.settingsDialog.close();
           }

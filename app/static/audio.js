@@ -1244,7 +1244,26 @@ function audioVaultApp() {
       const file = evt.target.files?.[0];
       if (!file) return;
       try {
-        const rawText = await file.text();
+        const lower = String(file.name || "").toLowerCase();
+        let rawText = "";
+        if (lower.endsWith(".docx") || lower.endsWith(".doc")) {
+          const fd = new FormData();
+          fd.append("file", file, file.name);
+          const resp = await fetch("/api/audio/extract-script", { method: "POST", body: fd });
+          let data = {};
+          try {
+            data = await resp.json();
+          } catch (_) {
+            data = {};
+          }
+          if (!resp.ok || !data.ok) {
+            this.showToast(data.detail || "解析 Word 文档失败");
+            return;
+          }
+          rawText = String(data.text || "");
+        } else {
+          rawText = await file.text();
+        }
         const cleaned = this._stripSubtitleNoise(rawText, file.name);
         if (cleaned.length < 10) {
           this.showToast("逐字稿文件内容过短（至少需 10 字）");
@@ -1253,6 +1272,8 @@ function audioVaultApp() {
         this.scriptText = cleaned;
         this.scriptFileName = file.name;
         await this.syncScriptReference();
+      } catch (err) {
+        this.showToast(`读取文稿失败：${err?.message || err}`);
       } finally {
         evt.target.value = "";
       }

@@ -1629,8 +1629,20 @@ def archive_audio_into_vault(
         ext = ".mp3"
     title_cn = sanitize_cn_title(meta.get("title_cn") or original_filename or src_path.stem)
 
-    if transfer_mode == "register_existing" and src_path.parent.resolve() == dest_dir.resolve():
+    in_place_inside_root = False
+    if transfer_mode == "register_existing":
+        try:
+            src_path.resolve().relative_to(vault_root.resolve())
+            in_place_inside_root = True
+        except ValueError:
+            in_place_inside_root = False
+
+    if in_place_inside_root:
+        dest_path = src_path.resolve()
+        vault_subpath = dest_path.relative_to(vault_root.resolve()).as_posix()
+    elif transfer_mode == "register_existing" and src_path.parent.resolve() == dest_dir.resolve():
         dest_path = src_path
+        vault_subpath = f"{kind_dir_name}/{cat}/{dest_path.name}"
     else:
         dest_path = _unique_vault_dest(dest_dir, title_cn, ext)
         if transfer_mode == "move":
@@ -1642,10 +1654,10 @@ def archive_audio_into_vault(
                 shutil.copy2(str(src_path), str(dest_path))
         else:
             shutil.copy2(str(src_path), str(dest_path))
+        vault_subpath = f"{kind_dir_name}/{cat}/{dest_path.name}"
 
     probe = precomputed_probe or probe_audio_metadata_and_peaks(dest_path)
     fp = compute_file_fingerprint(src_path if (transfer_mode != "move" and src_path.exists()) else dest_path)
-    vault_subpath = f"{kind_dir_name}/{cat}/{dest_path.name}"
     rel_prefix = str(root_info.get("rel_prefix") or "audio_vault").strip("/")
     relative_path = f"{rel_prefix}/{vault_subpath}"
     uid = hashlib.sha1(f"audio|{vault_subpath}".encode("utf-8")).hexdigest()[:24]
@@ -3517,3 +3529,328 @@ def import_local_audio_files(
         except Exception as exc:
             errors.append({"path": str(cand), "error": str(exc)})
     return {"imported": imported, "skipped": skipped, "errors": errors}
+
+
+# ======================================================================
+# Global Audio Master Vault Background Scanner (In-Place Registration)
+# ======================================================================
+
+_VAULT_SCAN_LOCK = threading.Lock()
+_VAULT_SCAN_STATE: dict[str, Any] = {
+    "running": False,
+    "root_path": "",
+    "total": 0,
+    "processed": 0,
+    "added": 0,
+    "skipped": 0,
+    "failed": 0,
+    "message": "",
+    "started_at": "",
+    "finished_at": "",
+}
+
+
+def _heuristic_vault_scan_meta(fp: Path, vault_root: Path, default_scope: str) -> dict[str, Any]:
+    try:
+        rel = fp.resolve().relative_to(vault_root.resolve())
+        parts = list(rel.parts[:-1])
+    except ValueError:
+        parts = [fp.parent.name]
+    joined = " ".join([*parts, fp.stem]).lower()
+    if any(p == "音效" for p in parts) or any(k in joined for k in ("sfx", "whoosh", "hit", "click", "drop", "rain", "wind", "转场", "音效", "拟音", "环境")):
+        kind = "sfx"
+    else:
+        kind = "music"
+    cat_pool = MUSIC_CATEGORIES if kind == "music" else SFX_CATEGORIES
+    cat = ""
+    for p in reversed(parts):
+        if p in cat_pool:
+            cat = p
+            break
+    if not cat:
+        cat = normalize_audio_category(kind, "")
+    return {
+        "audio_kind": kind,
+        "category": cat,
+        "title_cn": sanitize_cn_title(fp.stem),
+        "bpm_feel": "中速",
+        "is_instrumental": 1,
+        "mood": "",
+        "summary": f"自动扫描归档于 {cat}",
+        "tags": [cat],
+        "scopes": [default_scope or "all"],
+    }
+
+
+def get_audio_vault_scan_status() -> dict[str, Any]:
+    with _VAULT_SCAN_LOCK:
+        return {"ok": True, **_VAULT_SCAN_STATE}
+
+
+def scan_audio_vault_root(
+    audio_conn: sqlite3.Connection,
+    cfg: dict[str, Any],
+    main_conn: sqlite3.Connection | None = None,
+    max_files: int = 300,
+) -> dict[str, Any]:
+    root_info = get_audio_vault_root(cfg)
+    vault_root = root_info.get("path")
+    if not isinstance(vault_root, Path) or not vault_root.is_dir():
+        msg = "全局音频母库目录未挂载或不存在"
+        with _VAULT_SCAN_LOCK:
+            _VAULT_SCAN_STATE.update({"running": False, "finished_at": utc_now_iso(), "message": msg})
+        return {"ok": False, "root_path": str(vault_root or ""), "total": 0, "added": 0, "skipped": 0, "failed": 0, "message": msg}
+
+    existing_subpaths = {
+        str(r["vault_subpath"] or "")
+        for r in audio_conn.execute("SELECT vault_subpath FROM audio_assets").fetchall()
+    }
+    existing_fps = {
+        str(r["source_fingerprint"] or "")
+        for r in audio_conn.execute("SELECT source_fingerprint FROM audio_assets").fetchall()
+    }
+    candidates: list[Path] = []
+    for p in sorted(vault_root.rglob("*")):
+        if p.name.startswith((".", "._")):
+            continue
+        if p.is_file() and p.suffix.lower() in AUDIO_EXTENSIONS:
+            candidates.append(p)
+            if len(candidates) >= max(1, int(max_files)):
+                break
+
+    total = len(candidates)
+    added = 0
+    skipped = 0
+    failed = 0
+    default_scope = str(root_info.get("default_scope") or "all")
+    vr = vault_root.resolve()
+    with _VAULT_SCAN_LOCK:
+        _VAULT_SCAN_STATE.update({
+            "root_path": str(vault_root),
+            "total": total,
+            "processed": 0,
+            "added": 0,
+            "skipped": 0,
+            "failed": 0,
+            "message": f"正在扫描母库（共 {total} 个音频文件）...",
+        })
+
+    for idx, fp in enumerate(candidates, start=1):
+        try:
+            subpath = fp.resolve().relative_to(vr).as_posix()
+            if subpath in existing_subpaths:
+                skipped += 1
+            else:
+                digest = compute_file_fingerprint(fp)
+                if digest in existing_fps:
+                    skipped += 1
+                else:
+                    try:
+                        meta = analyze_audio_file_with_ai(
+                            fp,
+                            cfg,
+                            main_conn,
+                            hint_title=fp.stem,
+                            hint_folder=fp.parent.name,
+                            default_scope=default_scope,
+                        )
+                    except Exception:
+                        meta = _heuristic_vault_scan_meta(fp, vr, default_scope)
+                    archive_audio_into_vault(
+                        audio_conn,
+                        cfg,
+                        fp,
+                        meta,
+                        transfer_mode="register_existing",
+                        original_filename=fp.name,
+                        original_rel_path=subpath,
+                        source_origin="vault_scan",
+                    )
+                    existing_subpaths.add(subpath)
+                    existing_fps.add(digest)
+                    added += 1
+        except Exception:
+            failed += 1
+        with _VAULT_SCAN_LOCK:
+            _VAULT_SCAN_STATE.update({
+                "processed": idx,
+                "added": added,
+                "skipped": skipped,
+                "failed": failed,
+                "message": f"已扫描 {idx}/{total} · 新增 {added} · 跳过 {skipped}",
+            })
+
+    msg = f"扫描完成：新增 {added} 条，已存在跳过 {skipped} 条" + (f"，失败 {failed} 条" if failed else "")
+    with _VAULT_SCAN_LOCK:
+        _VAULT_SCAN_STATE.update({"running": False, "finished_at": utc_now_iso(), "message": msg})
+    return {"ok": True, "root_path": str(vault_root), "total": total, "processed": total, "added": added, "skipped": skipped, "failed": failed, "message": msg}
+
+
+def start_audio_vault_scan_task(cfg: dict[str, Any], max_files: int = 300) -> dict[str, Any]:
+    with _VAULT_SCAN_LOCK:
+        if _VAULT_SCAN_STATE.get("running"):
+            return {"ok": True, "already_running": True, **_VAULT_SCAN_STATE}
+        root_info = get_audio_vault_root(cfg)
+        _VAULT_SCAN_STATE.update({
+            "running": True,
+            "root_path": str(root_info.get("path") or ""),
+            "total": 0,
+            "processed": 0,
+            "added": 0,
+            "skipped": 0,
+            "failed": 0,
+            "message": "正在启动全局音频母库扫描建库...",
+            "started_at": utc_now_iso(),
+            "finished_at": "",
+        })
+
+    def _worker() -> None:
+        aconn = init_audio_db(cfg)
+        try:
+            scan_audio_vault_root(aconn, cfg, main_conn=None, max_files=max_files)
+        except Exception as exc:
+            with _VAULT_SCAN_LOCK:
+                _VAULT_SCAN_STATE.update({"running": False, "finished_at": utc_now_iso(), "message": f"扫描异常：{exc}"})
+        finally:
+            aconn.close()
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return get_audio_vault_scan_status()
+
+
+def _extract_docx_document_xml_text(xml_bytes: bytes) -> str:
+    import xml.etree.ElementTree as ET
+
+    root = ET.fromstring(xml_bytes)
+
+    def _local(tag: Any) -> str:
+        return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
+
+    def _collect_inline(node: Any, parts: list[str]) -> None:
+        lname = _local(node.tag)
+        if lname == "t":
+            if node.text:
+                parts.append(node.text)
+            return
+        if lname == "tab":
+            parts.append("\t")
+            return
+        if lname in ("br", "cr"):
+            parts.append("\n")
+            return
+        if lname in ("del", "instrText"):
+            return
+        for child in node:
+            if _local(child.tag) == "p":
+                continue
+            _collect_inline(child, parts)
+
+    paragraphs: list[str] = []
+    for node in root.iter():
+        if _local(node.tag) == "p":
+            parts: list[str] = []
+            _collect_inline(node, parts)
+            line = "".join(parts).strip()
+            if line:
+                paragraphs.append(line)
+    return "\n".join(paragraphs).strip()
+
+
+def _extract_legacy_doc_text(raw_bytes: bytes) -> str:
+    suffix = ".doc"
+    tmp_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tf:
+            tf.write(raw_bytes)
+            tmp_path = tf.name
+
+        textutil_bin = shutil.which("textutil")
+        if textutil_bin:
+            proc = subprocess.run(
+                [textutil_bin, "-convert", "txt", "-stdout", tmp_path],
+                capture_output=True,
+                timeout=20,
+                check=False,
+            )
+            if proc.returncode == 0:
+                text = proc.stdout.decode("utf-8", errors="ignore").strip()
+                if text:
+                    return text
+
+        for tool_name in ("antiword", "catdoc"):
+            tool_bin = shutil.which(tool_name)
+            if not tool_bin:
+                continue
+            proc = subprocess.run(
+                [tool_bin, tmp_path],
+                capture_output=True,
+                timeout=20,
+                check=False,
+            )
+            if proc.returncode == 0:
+                text = proc.stdout.decode("utf-8", errors="ignore").strip()
+                if text:
+                    return text
+    finally:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+    raise ValueError(
+        "检测到旧版 .doc 二进制文档，当前 Linux 服务端无法直接解析，请在 Word / WPS 中「另存为 .docx」后重新上传"
+    )
+
+
+def _decode_plain_script_bytes(raw_bytes: bytes) -> str:
+    for enc in ("utf-8-sig", "utf-8", "gb18030", "utf-16"):
+        try:
+            return raw_bytes.decode(enc)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw_bytes.decode("utf-8", errors="ignore")
+
+
+def extract_script_document_text(raw_bytes: bytes, filename: str) -> str:
+    import zipfile
+
+    max_upload = 25 * 1024 * 1024
+    max_xml = 20 * 1024 * 1024
+    if not raw_bytes:
+        raise ValueError("上传的文稿文件为空")
+    if len(raw_bytes) > max_upload:
+        raise ValueError("文稿文件体积超过 25 MB 上限")
+
+    ext = Path(str(filename or "")).suffix.lower()
+    is_ole_doc = raw_bytes.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+
+    text = ""
+    if ext == ".docx":
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+                names = set(zf.namelist())
+                if "word/document.xml" not in names:
+                    raise ValueError("DOCX 文档缺少正文内容（word/document.xml）")
+                info = zf.getinfo("word/document.xml")
+                if info.file_size > max_xml:
+                    raise ValueError("DOCX 正文 XML 解压体积超过 20 MB 安全上限")
+                with zf.open(info, "r") as fp:
+                    xml_bytes = fp.read(max_xml + 1)
+                if len(xml_bytes) > max_xml:
+                    raise ValueError("DOCX 正文 XML 解压体积超过 20 MB 安全上限")
+                text = _extract_docx_document_xml_text(xml_bytes)
+        except zipfile.BadZipFile:
+            if is_ole_doc:
+                text = _extract_legacy_doc_text(raw_bytes)
+            else:
+                text = _decode_plain_script_bytes(raw_bytes)
+    elif ext == ".doc" or is_ole_doc:
+        text = _extract_legacy_doc_text(raw_bytes)
+    else:
+        text = _decode_plain_script_bytes(raw_bytes)
+
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        raise ValueError("未能从文稿文件中提取到有效文字内容")
+    return text

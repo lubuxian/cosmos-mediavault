@@ -37,6 +37,7 @@ from audio_vault import (
     delete_ai_draft,
     digest_script_for_music_studio,
     download_and_archive_online_audio,
+    extract_script_document_text,
     fetch_openverse_waveform_peaks,
     generate_music_with_lyria,
     get_ai_draft_meta_path,
@@ -44,7 +45,9 @@ from audio_vault import (
     get_audio_bootstrap_data,
     get_online_download_task_status,
     get_online_preview_cache_paths,
+    get_audio_vault_scan_status,
     import_local_audio_files,
+    start_audio_vault_scan_task,
     init_audio_db,
     load_ai_draft,
     plan_music_from_script,
@@ -2005,9 +2008,18 @@ def api_update_settings(payload: SettingsPayload) -> dict[str, Any]:
                         ai_patch[section].pop("api_key", None)
             new_patch["ai"] = ai_patch
 
+        prev_vault_path = str(get_audio_vault_root(base_cfg).get("path") or "")
         merged_overrides = deep_merge(existing_overrides, new_patch)
         set_setting(conn, "runtime_overrides", merged_overrides)
         save_config_updates(new_patch)
+        eff_cfg_after = get_runtime_config(conn, load_config())
+        new_vault_info = get_audio_vault_root(eff_cfg_after)
+        audio_vault_scan_started = False
+        if payload.audio_plugin is not None and "local_root" in payload.audio_plugin:
+            new_vault_path = str(new_vault_info.get("path") or "")
+            if new_vault_path and new_vault_path != prev_vault_path:
+                start_audio_vault_scan_task(eff_cfg_after)
+                audio_vault_scan_started = True
 
         # Recompute semantic paths only for rows whose computed path actually changed
         paths_changed = 0
@@ -2040,8 +2052,8 @@ def api_update_settings(payload: SettingsPayload) -> dict[str, Any]:
                         conn.commit()
             if paths_changed:
                 conn.commit()
-            return {"ok": True, "paths_changed": paths_changed}
-        return {"ok": True}
+            return {"ok": True, "paths_changed": paths_changed, "audio_vault_scan_started": audio_vault_scan_started}
+        return {"ok": True, "audio_vault_scan_started": audio_vault_scan_started}
     finally:
         conn.close()
 
@@ -3969,6 +3981,20 @@ async def api_audio_import_paths(payload: dict[str, Any]) -> dict[str, Any]:
     return await run_in_threadpool(_run_paths)
 
 
+@app.post("/api/audio/scan-vault")
+async def api_audio_scan_vault(max_files: int = Query(default=300, ge=1, le=2000)) -> dict[str, Any]:
+    conn, cfg = _open_db()
+    try:
+        return start_audio_vault_scan_task(cfg, max_files=max_files)
+    finally:
+        conn.close()
+
+
+@app.get("/api/audio/scan-status")
+def api_audio_scan_status() -> dict[str, Any]:
+    return get_audio_vault_scan_status()
+
+
 @app.get("/api/audio/online/search")
 async def api_audio_online_search(
     q: str = Query(..., min_length=1),
@@ -4159,6 +4185,24 @@ async def api_audio_online_download(payload: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/audio/extract-script")
+async def api_audio_extract_script(file: UploadFile = File(...)) -> dict[str, Any]:
+    filename = Path(str(file.filename or "script.txt")).name
+    raw_bytes = await file.read()
+    try:
+        text = await run_in_threadpool(extract_script_document_text, raw_bytes, filename)
+        return {
+            "ok": True,
+            "filename": filename,
+            "text": text,
+            "char_count": len(text),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"解析文稿失败：{exc}")
 
 
 @app.post("/api/audio/ai/digest-script")

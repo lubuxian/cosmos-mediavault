@@ -800,7 +800,7 @@
             <div class="flex items-center gap-2 flex-wrap">
               <input
                 type="file"
-                accept=".txt,.md,.srt,.vtt"
+                accept=".txt,.md,.srt,.vtt,.docx,.doc"
                 x-ref="scriptFileInput"
                 @change="onScriptFilePicked($event)"
                 class="hidden"
@@ -811,7 +811,7 @@
                 :disabled="scriptPlanning"
                 class="px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-muted)] hover:border-[var(--accent-jade)] text-xs font-semibold cn-label transition disabled:opacity-50"
               >
-                📄 上传逐字稿 (.txt/.md/.srt)
+                📄 上传逐字稿 (.docx/.txt/.md/.srt)
               </button>
               <button
                 type="button"
@@ -834,7 +834,7 @@
             <textarea
               x-model="scriptText"
               rows="8"
-              placeholder="在这里粘贴整篇视频逐字稿（支持 .txt / .md / .srt 上传自动去时间轴）...&#10;&#10;若本次不需要绑定视频文案，保留此处为空，直接在右侧对话窗口描述风格即可生成。"
+              placeholder="在这里粘贴整篇视频逐字稿（支持 .docx / .doc / .txt / .md / .srt 上传自动解析并去时间轴）...&#10;&#10;若本次不需要绑定视频文案，保留此处为空，直接在右侧对话窗口描述风格即可生成。"
               class="w-full flex-1 min-h-[180px] p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-xs leading-relaxed focus:outline-none focus:border-[var(--accent-seal)]"
             ></textarea>
 
@@ -1465,6 +1465,6 @@
     <span x-text="toast.message"></span>
   </div>
 
-  <script src="/static/audio.js?v=20261213c"></script>
+  <script src="/static/audio.js?v=20261225a"></script>
 </body>
 </html>
